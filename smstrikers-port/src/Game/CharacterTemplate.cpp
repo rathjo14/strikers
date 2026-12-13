@@ -24,6 +24,8 @@
 #include "NL/gl/glTexture.h"
 #include "NL/glx/glxTexture.h"
 
+#include "port/goalie_types.h"
+
 extern SoundPropAccessor* gpBIRDOSoundPropAccessor;
 extern SoundPropAccessor* gpDAISYSoundPropAccessor;
 extern SoundPropAccessor* gpDKSoundPropAccessor;
@@ -455,7 +457,7 @@ cPlayer* CreateSidekick(int nPlayerID, int nTeamID, eCharacterClass cc, eCharact
 /**
  * Offset/Address/Size: 0xE70 | 0x80013158 | size: 0x634
  */
-cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer)
+cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer, int goalieType)
 {
     s32 goalieIdx = gcc - NUM_FIELDER_CLASSES;
     if (!g_GoalieTextureInfo[goalieIdx].bLoaded)
@@ -479,6 +481,8 @@ cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer)
     }
 
     GoalieTweaks* pTweaks = new (nlMalloc(sizeof(GoalieTweaks), 8, false)) GoalieTweaks(g_GoalieTemplateInfo.szTweaksFilename);
+    // PORT: before the Goalie exists, as its constructor copies the recover rate out.
+    PortGoalieTypeApply(pTweaks, goalieType);
 
     cPlayer* pChar;
     if (!bForViewer)
@@ -611,7 +615,10 @@ void CreateCharacters()
         g_pTeams[plrindex]->SetPlayer((cPlayer*)g_pCharacters[idx], 0);
         ((cPlayer*)g_pCharacters[idx])->m_pTeam = g_pTeams[plrindex];
 
-        g_pCharacters[plrindex + 8] = CreateGoalie(goalie[plrindex], false);
+        // PORT: the team's goalie type; the standard one online.
+        const int goalieType = PortGoalieTypeChosen(plrindex);
+        PortGoalieTypeSetActive(plrindex, goalieType);
+        g_pCharacters[plrindex + 8] = CreateGoalie(goalie[plrindex], false, goalieType);
         g_pCharacters[plrindex + 8]->SetPosition(goaliepos[plrindex]);
 
         g_pTeams[plrindex]->SetGoalie((Goalie*)g_pCharacters[plrindex + 8]);

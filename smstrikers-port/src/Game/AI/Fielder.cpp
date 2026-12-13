@@ -1,5 +1,6 @@
 #include "port/region.h"  // PORT: one binary, three discs
 #include "port/rollback.h"
+#include "port/goalie_types.h"
 #include "Game/AI/Fielder.h"
 #include "Game/MathHelpers.h"
 #include "Game/AI/FielderActions.h"
@@ -1493,6 +1494,9 @@ void cFielder::CalcRegularShot(nlVector3& rv3Vel, nlVector3& rv3Target)
             1.0f,
             fShotValue);
     }
+
+    // PORT: the defending goalie's type; 1 for the standard goalie, which leaves the chance as it was.
+    fShotValue *= PortGoalieBeatenScale(pGoalie->m_pTeam->m_nSide);
 
     static FilteredRandomReal randgenMiss;
 
