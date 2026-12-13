@@ -24,6 +24,7 @@
 #include "NL/gl/glTexture.h"
 #include "NL/glx/glxTexture.h"
 
+#include "port/character_roles.h"
 #include "port/goalie_types.h"
 
 extern SoundPropAccessor* gpBIRDOSoundPropAccessor;
@@ -331,6 +332,8 @@ cPlayer* CreateCharacter(int nPlayerID, int nTeamID, eCharacterClass cc, bool bF
     }
 
     pTweaks = new (nlMalloc(sizeof(FielderTweaks), 8, false)) FielderTweaks(g_aCharacterTemplateInfo[cc].szTweaksFilename);
+    // PORT: the character's role; nothing online or with character_roles = 0.
+    PortCharacterRoleApply(pTweaks, cc);
 
     cPlayer* pChar;
     if (!bForViewer)

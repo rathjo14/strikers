@@ -184,6 +184,13 @@
 # Every stadium, team and cup mode available.
 # unlock_all = 1
 
+# Character roles, for local play: each captain and sidekick plays to a strength. 0 puts every
+# character back as the disc has it. Online, they always are.
+#   Mario all-rounder, Luigi dribbler, Peach playmaker, Daisy counter-attacker, Wario bruiser,
+#   Waluigi trickster, Yoshi sprinter, Donkey Kong cannon; Toad runner, Koopa shell specialist,
+#   Hammer Bro striker, Birdo enforcer. The Super Team is unchanged.
+# character_roles = 0
+
 # Each team's goalie type when the game starts, for local play: standard, wall, acrobat, sweeper,
 # ironclad or launcher. On the captain screen, X changes a team's type while its sidekick is being
 # chosen. Online, both teams always have the standard goalie.
