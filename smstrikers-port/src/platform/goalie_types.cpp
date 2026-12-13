@@ -79,6 +79,13 @@ const GoalieType kTypes[PORT_GOALIE_TYPE_COUNT] = {
 
 int s_active[2] = { PORT_GOALIE_STANDARD, PORT_GOALIE_STANDARD };
 
+// -1 until strikers.ini has been asked.
+int s_chosen[2] = { -1, -1 };
+
+const unsigned kLabelMax = 32;
+unsigned short s_labels[PORT_GOALIE_TYPE_COUNT][kLabelMax];
+bool s_labelsBuilt = false;
+
 bool same_name(const char* a, const char* b)
 {
     for (; *a != '\0' && *b != '\0'; a++, b++)
@@ -103,11 +110,8 @@ float larger(float a, float b) { return a >= b ? a : b; }
 
 } // namespace
 
-int PortGoalieTypeChosen(int side)
+static int type_from_config(int side)
 {
-    if (PortOnlineActive())
-        return PORT_GOALIE_STANDARD;
-
     const char* name = getenv(side == 0 ? "STRIKERS_GOALIE_HOME" : "STRIKERS_GOALIE_AWAY");
     if (name == NULL)
         return PORT_GOALIE_STANDARD;
@@ -118,6 +122,49 @@ int PortGoalieTypeChosen(int side)
             return i;
     }
     return PORT_GOALIE_STANDARD;
+}
+
+int PortGoalieTypeChosen(int side)
+{
+    if (PortOnlineActive() || (side != 0 && side != 1))
+        return PORT_GOALIE_STANDARD;
+
+    if (s_chosen[side] < 0)
+        s_chosen[side] = type_from_config(side);
+    return s_chosen[side];
+}
+
+void PortGoalieTypeSetChosen(int side, int type)
+{
+    if (side == 0 || side == 1)
+        s_chosen[side] = valid(type) ? type : PORT_GOALIE_STANDARD;
+}
+
+int PortGoalieTypeCycle(int side)
+{
+    const int next = (PortGoalieTypeChosen(side) + 1) % PORT_GOALIE_TYPE_COUNT;
+    PortGoalieTypeSetChosen(side, next);
+    return PortGoalieTypeChosen(side);
+}
+
+const unsigned short* PortGoalieTypeLabel(int type)
+{
+    if (!s_labelsBuilt)
+    {
+        // Capitals only: every front-end font has them.
+        static const char suffix[] = " GOALIE";
+        for (int i = 0; i < PORT_GOALIE_TYPE_COUNT; i++)
+        {
+            unsigned n = 0;
+            for (const char* c = kTypes[i].name; *c != '\0' && n + 1 < kLabelMax; c++)
+                s_labels[i][n++] = (unsigned short)((*c >= 'a' && *c <= 'z') ? *c - 'a' + 'A' : *c);
+            for (const char* c = suffix; *c != '\0' && n + 1 < kLabelMax; c++)
+                s_labels[i][n++] = (unsigned short)*c;
+            s_labels[i][n] = 0;
+        }
+        s_labelsBuilt = true;
+    }
+    return s_labels[valid(type) ? type : PORT_GOALIE_STANDARD];
 }
 
 void PortGoalieTypeSetActive(int side, int type)

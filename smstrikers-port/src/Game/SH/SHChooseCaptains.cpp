@@ -1,3 +1,4 @@
+#include "port/fe_clone.h"
 #include "Game/SH/SHChooseCaptains.h"
 
 #include "Game/BaseGameSceneManager.h"
@@ -33,6 +34,8 @@ ChooseCaptainsSceneV2::~ChooseCaptainsSceneV2()
     {
         delete mTicker;
     }
+    // PORT: the goalie labels live outside the package, which is freed after this.
+    PortFEReleaseClones();
 }
 
 /**

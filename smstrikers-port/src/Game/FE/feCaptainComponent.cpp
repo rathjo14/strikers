@@ -4,10 +4,50 @@
 #include "Game/FE/fePresentation.h"
 #include "Game/FE/tlSlide.h"
 #include "port/online_game.h"
+#include "port/fe_clone.h"
+#include "port/goalie_types.h"
+#include "port/online.h"
 
 extern bool g_e3_Build;
 
 static const char* const SLIDE_IN = "in";
+
+// PORT: the goalie type, a line under the sidekick's name and a copy of it. The name component has
+// the two names on its second slide only, so the label exists from the sidekick step on.
+static const char* const GOALIE_LABEL = "GOALIE_TYPE";
+
+static void UpdateGoalieLabel(IChooseCaptain::NameComponent& name, int side)
+{
+    if (name.mComponent == NULL)
+        return;
+    TLSlide* slide = name.mComponent->GetActiveSlide();
+    if (slide == NULL)
+        return;
+
+    TLTextInstance* sidekick = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mSidekickObjName)));
+    TLTextInstance* captain = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mCaptainObjName)));
+    if (sidekick == NULL || captain == NULL)
+        return;
+
+    TLTextInstance* label = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(GOALIE_LABEL)));
+    if (label == NULL)
+    {
+        label = (TLTextInstance*)PortFEClone(sidekick, GOALIE_LABEL);
+        if (label == NULL)
+            return;
+        PortFEInsertAfter(sidekick, label);
+    }
+
+    // Each frame, as the two names it is placed from can be moving: one more line, the same
+    // distance on as the sidekick's name is from the captain's.
+    const feVector3& from = captain->GetPosition();
+    const feVector3& at = sidekick->GetPosition();
+    PortFESetPosition(label, at.f.x + (at.f.x - from.f.x), at.f.y + (at.f.y - from.f.y), at.f.z);
+    label->m_overloadFlags |= 0x1;
+    label->SetAssetColour(sidekick->GetAssetColour());
+    label->SetString(PortGoalieTypeLabel(PortGoalieTypeChosen(side)));
+    label->m_bVisible = sidekick->m_bVisible && !PortOnlineActive();
+}
 
 /**
  * Offset/Address/Size: 0x1DF4 | 0x800BF790 | size: 0x14
@@ -134,7 +174,14 @@ UpdateResult IChooseCaptain::Update(float dt)
             continue;
         }
 
-        if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
+        // PORT: X steps the side's goalie type while its sidekick is being chosen.
+        if (!PortOnlineActive() && mComponentState[side].mCurrentPhase == PHASE_CHOOSING_SIDEKICK
+            && g_pFEInput->JustPressed(inputpad, 0x400, false, NULL))
+        {
+            PortGoalieTypeCycle(side);
+            FEAudio::PlayAnimAudioEvent(side == 0 ? "sfx_character_select_left" : "sfx_character_select_right", false);
+        }
+        else if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
         {
             goback = 0;
 
@@ -296,6 +343,10 @@ void IChooseCaptain::UpdateAsyncImages()
     int j;
     int i;
     bool canswapcaptains;
+
+    // PORT: here because this runs on both halves of the screen, captains and sides.
+    UpdateGoalieLabel(mNameComponents[0], 0);
+    UpdateGoalieLabel(mNameComponents[1], 1);
 
     for (j = 0; j < 3; j++)
     {

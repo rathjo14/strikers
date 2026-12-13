@@ -2,6 +2,8 @@
 //
 // Local play only. A room or an online match always gets the standard goalie on both sides, as the
 // match description the two machines agree on has no field for a type.
+//
+// The choice is made on the captain screen, X on the sidekick step, and is not saved.
 
 #ifndef PORT_GOALIE_TYPES_H
 #define PORT_GOALIE_TYPES_H
@@ -26,9 +28,17 @@ enum
     PORT_GOALIE_TYPE_COUNT
 };
 
-// The type strikers.ini asks for on `side` (0 home, 1 away): goalie_home and goalie_away. The
-// standard type for an unset or unknown name, and always while online.
+// The type chosen for `side` (0 home, 1 away). It starts as strikers.ini's goalie_home or
+// goalie_away, the standard type for an unset or unknown name, and the captain screen changes it
+// for the rest of the session. Always the standard type while online.
 int PortGoalieTypeChosen(int side);
+void PortGoalieTypeSetChosen(int side, int type);
+
+// Steps `side`'s choice to the next type, wrapping, and returns it.
+int PortGoalieTypeCycle(int side);
+
+// The captain screen's label for a type, e.g. "WALL GOALIE", as the front end's UTF-16.
+const unsigned short* PortGoalieTypeLabel(int type);
 
 // The type `side`'s goalie was created with for the match being played.
 void PortGoalieTypeSetActive(int side, int type);

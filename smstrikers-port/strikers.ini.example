@@ -184,8 +184,9 @@
 # Every stadium, team and cup mode available.
 # unlock_all = 1
 
-# Each team's goalie type, for local play: standard, wall, acrobat, sweeper, ironclad or launcher.
-# Online, both teams always have the standard goalie.
+# Each team's goalie type when the game starts, for local play: standard, wall, acrobat, sweeper,
+# ironclad or launcher. On the captain screen, X changes a team's type while its sidekick is being
+# chosen. Online, both teams always have the standard goalie.
 #   standard  the disc's goalie
 #   wall      beaten less often and holds what it stops; tires quickly and is slow back up
 #   acrobat   quick, hard to chip; parries where the others catch, so more rebounds
