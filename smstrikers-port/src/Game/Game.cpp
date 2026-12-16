@@ -32,6 +32,7 @@ extern cTeam* g_pTeams[];
 extern cBall* g_pBall;
 #include <stdlib.h>
 #include "port/discord.h"
+#include "port/match_report.h"
 #include "port/overlay.h"
 #include "port/rollback.h"
 #include "port/simhygiene.h"
@@ -282,6 +283,7 @@ cGame::cGame()
  */
 cGame::~cGame()
 {
+    PortMatchReportCancel();
     mThoughtsQueue.Clear();
 
     delete m_pPostResetClock;
@@ -471,6 +473,8 @@ void cGame::BeginGame(bool bRematch, bool bStraightToKickoff)
     PortSimHygieneBeginMatch();
     OSReport("[match] begin rematch=%d kickoff=%d\n",
              bRematch ? 1 : 0, bStraightToKickoff ? 1 : 0);
+    // PORT: the match report counts from here.
+    PortMatchReportBegin();
     // PORT: tick 0 of a match is counted from here, whatever the process ran before.
     PortSimBeginMatch();
     // PORT: in lockstep mode the match seeds the simulation's stream, whatever ran before it.
@@ -1419,6 +1423,9 @@ void cGame::Update(float deltaTime)
 
         PortDebugSetMatch(&dbg);
     }
+
+    // PORT: with STRIKERS_MATCH_REPORT, what every player did, once the match is over.
+    PortMatchReportUpdate();
 
     if (getenv("STRIKERS_LOG_MATCH") != NULL)
     {

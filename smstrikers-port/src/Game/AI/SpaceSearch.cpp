@@ -607,7 +607,8 @@ float SSearchCutAndBreak::EvaluatePosition(const nlVector3& v3TestPosition, cons
     fWeightedSum += 0.4f * fWideOpen;
     fTotalWeight += 0.4f;
 
-    float fIdealDistance = PositionIsAtIdealDistanceForShooting(v3TestPosition, m_pPlayer->GetAIOffNetLocation(NULL));
+    // PORT: character roles: a good shooter looks for room further out, a poor one nearer.
+    float fIdealDistance = PortIdealShootingDistance(m_pPlayer, v3TestPosition, m_pPlayer->GetAIOffNetLocation(NULL));
     fWeightedSum += 0.3f * fIdealDistance;
     fTotalWeight += 0.3f;
 

@@ -1,4 +1,6 @@
 #include "Game/WorldManager.h"
+#include "port/character_roles.h"
+#include "port/tackle_state.h"
 #include "port/rollback.h"
 #include "NL/platqmath.h"
 
@@ -57,6 +59,15 @@ static const char szMysteryShootToScoreBallBlurTexture[] = "global/mysshoottosco
 
 static nlMatrix3 m3Ident = { 1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f };
 
+// PORT: the owner before m_pPrevOwner, for PortSupplierTo.
+static cPlayer* s_pPortOwnerBefore = NULL;
+
+cPlayer* cBall::PortSupplierTo(const cPlayer* pShooter) const
+{
+    cPlayer* pSupplier = (m_pPrevOwner == pShooter) ? s_pPortOwnerBefore : m_pPrevOwner;
+    return (pSupplier == pShooter) ? NULL : pSupplier;
+}
+
 /**
  * Offset/Address/Size: 0x3908 | 0x8000D2DC | size: 0x260
  */
@@ -71,6 +82,7 @@ cBall::cBall()
     m_pBlurHandler = NULL;
     m_pOwner = NULL;
     m_pPrevOwner = NULL;
+    s_pPortOwnerBefore = NULL; // PORT
     m_pLastTouch = NULL;
     m_pPassTarget = NULL;
     m_pShooter = NULL;
@@ -144,6 +156,10 @@ cBall::~cBall()
  */
 void cBall::ClearOwner()
 {
+    // PORT: a first-time shot takes and releases the ball in one step, which makes the shooter the
+    // previous owner; keep who had it before that.
+    if (m_pOwner != NULL && m_pOwner != m_pPrevOwner)
+        s_pPortOwnerBefore = m_pPrevOwner;
     m_pPrevOwner = m_pOwner;
     m_pOwner = NULL;
     m_pPhysicsBall->EnableCollisions();
@@ -408,7 +424,14 @@ void cBall::CollideWithCharacterCallback(cPlayer* pCharacter, const nlVector3& v
             s16 nHitterContactLocationFacingDelta = pCharacter->GetFacingDeltaToPosition(v3ContactLocation);
             u16 absFacingDelta = nHitterContactLocationFacingDelta < 0 ? -nHitterContactLocationFacingDelta : nHitterContactLocationFacingDelta;
 
-            if (absFacingDelta < 0x2000)
+            // PORT: character roles: a carrier stronger than the slider may ride the slide, and one in a
+            // deke may dodge a less skilful slider.
+            const bool bPortLands = absFacingDelta < 0x2000
+                                 && PortTackleLands(pCharacter, pCharacter->m_eCharacterClass, pOwnerFielder, pOwnerFielder->m_eCharacterClass, 1,
+                                                    PortTackleState(pOwnerFielder));
+            if (!bPortLands && absFacingDelta < 0x2000 && PortTackleTumbles(pCharacter)) // a deke beat it
+                pCharacterFielder->InitActionSlideAttackFailReact();
+            if (bPortLands)
             {
                 if (pOwnerFielder->IsSlideTackling())
                 {

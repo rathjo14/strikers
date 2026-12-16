@@ -17,6 +17,8 @@ struct Job
 constexpr size_t QueueSize = 64;
 
 std::mutex g_mutex;
+// Held for one read of the disc image; see PortDiscReadLock.
+std::mutex g_readMutex;
 // Leaked, like the reader: glibc's destructor waits for the idle reader, so exit() would hang.
 std::condition_variable& g_work = *new std::condition_variable;
 std::condition_variable& g_space = *new std::condition_variable;
@@ -54,6 +56,16 @@ extern "C" void PortDiscQueue(void (*work)(void*), void* ctx)
     g_queue[g_head].ctx = ctx;
     g_head = (g_head + 1) % QueueSize;
     g_work.notify_one();
+}
+
+extern "C" void PortDiscReadLock(void)
+{
+    g_readMutex.lock();
+}
+
+extern "C" void PortDiscReadUnlock(void)
+{
+    g_readMutex.unlock();
 }
 
 extern "C" void* PortDiscSpawn(void (*work)(void*), void* ctx)

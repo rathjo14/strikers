@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
 #include <aurora/webgpu.hpp>
 #include <aurora/gfx.h>
@@ -42,6 +43,7 @@ static Module Log("aurora::gpu");
 wgpu::Device g_device;
 wgpu::Queue g_queue;
 wgpu::Surface g_surface;
+bool g_headless = false;
 wgpu::BackendType g_backendType;
 GraphicsConfig g_graphicsConfig;
 TextureWithSampler g_frameBuffer;
@@ -821,7 +823,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
   g_dawnInstance->EnableBackendValidation(backend != WGPUBackendType::D3D12);
 #endif
 
-  if (!create_surface()) {
+  // The lab can run without a desktop. SDL's dummy window has no native handle.
+  // Keep the Null device and offscreen textures for the game's graphics tasks.
+  const char* video = SDL_GetCurrentVideoDriver();
+  g_headless = backend == wgpu::BackendType::Null && video && std::string_view(video) == "dummy";
+  if (g_headless) {
+    Log.info("Running without a presentation surface (SDL dummy, Null backend)");
+  } else if (!create_surface()) {
     return false;
   }
   {
@@ -1094,20 +1102,22 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
   }
   g_queue = g_device.GetQueue();
 
-  const wgpu::Status status = g_surface.GetCapabilities(g_adapter, &g_surfaceCapabilities);
-  if (status != wgpu::Status::Success) {
-    Log.error("Failed to get surface capabilities: {}", magic_enum::enum_name(status));
-    return false;
+  if (!g_headless) {
+    const wgpu::Status status = g_surface.GetCapabilities(g_adapter, &g_surfaceCapabilities);
+    if (status != wgpu::Status::Success) {
+      Log.error("Failed to get surface capabilities: {}", magic_enum::enum_name(status));
+      return false;
+    }
+    if (g_surfaceCapabilities.formatCount == 0) {
+      Log.error("Surface has no formats");
+      return false;
+    }
+    if (g_surfaceCapabilities.presentModeCount == 0) {
+      Log.error("Surface has no present modes");
+      return false;
+    }
   }
-  if (g_surfaceCapabilities.formatCount == 0) {
-    Log.error("Surface has no formats");
-    return false;
-  }
-  if (g_surfaceCapabilities.presentModeCount == 0) {
-    Log.error("Surface has no present modes");
-    return false;
-  }
-  auto surfaceFormat = best_surface_format();
+  auto surfaceFormat = g_headless ? wgpu::TextureFormat::RGBA8Unorm : best_surface_format();
   g_vsyncEnabled.store(g_config.vsync, std::memory_order_release);
   auto presentMode = select_present_mode(g_surfaceCapabilities);
   Log.info("Using surface format {}, present mode {}", magic_enum::enum_name(surfaceFormat),
@@ -1169,7 +1179,7 @@ void release_surface() noexcept {
 
 static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
                                       bool force) {
-  if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
+  if ((!g_surface && !g_headless) || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
     return;
   }
   const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
@@ -1182,7 +1192,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t 
   g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
   auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
   surfaceConfiguration.device = g_device;
-  {
+  if (!g_headless) {
     window::SurfaceLock surfaceLock;
     g_surface.Configure(&surfaceConfiguration);
   }
@@ -1196,6 +1206,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t 
 }
 
 bool refresh_surface(bool recreate) {
+  if (g_headless) {
+    return true;
+  }
   gfx::gpu_synchronize();
   if (!g_instance || !g_device) {
     return false;

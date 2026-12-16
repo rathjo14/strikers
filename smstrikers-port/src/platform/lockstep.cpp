@@ -275,6 +275,7 @@ extern "C" int PortSimLocalInput(unsigned int tick, PADStatus* pads)
 namespace
 {
 thread_local int s_rngScope = PORT_RNG_COSMETIC;
+thread_local int s_rngPinned = 0;
 
 unsigned int s_cosmeticSeed;
 bool s_cosmeticSeeded;
@@ -309,6 +310,10 @@ uint32_t mix32(uint32_t h)
 }   // namespace
 
 extern "C" int PortRngScope(void) { return s_rngScope; }
+
+extern "C" int PortRngPinned(void) { return s_rngPinned; }
+
+extern "C" void PortRngPin(int by) { s_rngPinned += by; }
 
 extern "C" int PortRngSetScope(int scope)
 {

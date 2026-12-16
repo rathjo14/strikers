@@ -9,6 +9,7 @@
 
 #include "dolphin/types.h"
 #include "port/config.h"
+#include "port/determinism.h"
 #include "port/disc.h"
 #include "port/fatal.h"
 #include "port/host.h"
@@ -583,7 +584,12 @@ s32 DVDReadAsyncPrio(DVDFileInfo* fileInfo, void* addr, s32 length, s32 offset,
     }
 
     // Read synchronously once the entire image is in RAM.
-    if (s_disc != NULL && port_disc_in_memory(s_disc))
+    //
+    // PORT: and always on a fixed timestep (STRIKERS_FIXED_DT), where a run is meant to replay frame
+    // for frame. A queued read is finished when the reader thread gets to it: nearly always before the
+    // game's next poll, but on a busy machine sometimes a frame later, and from that frame on the match
+    // is a different one. About one test match in fifty went that way with eight playing at once.
+    if (PortFixedTimestep() || (s_disc != NULL && port_disc_in_memory(s_disc)))
     {
         const s32 got = pending_read_now(e, addr, length, offset);
         fileInfo->cb.transferredSize = got > 0 ? (u32)got : 0;
@@ -652,7 +658,12 @@ static s32 dvd_read(const DvdEntry* e, void* addr, s32 length, s32 offset)
 
 static s32 pending_read_now(const DvdEntry* e, void* addr, s32 length, s32 offset)
 {
-    const s32 got = dvd_read(e, addr, length, offset);
+    // One read of the image at a time: a read seeks and then reads through one shared handle, and on
+    // a fixed timestep reads come from the caller's thread and not only from the reader's.
+    s32 got;
+    PortDiscReadLock();
+    got = dvd_read(e, addr, length, offset);
+    PortDiscReadUnlock();
     if (probe_dvd())
         OSReport("[port] dvd: read %s off=%d len=%d -> %d\n", e->path,
                  (int)offset, (int)length, (int)got);

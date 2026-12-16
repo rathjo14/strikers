@@ -1,3 +1,5 @@
+#include "port/fe_clone.h"
+#include "port/match_link.h"
 #include "Game/SH/SHChooseCaptains.h"
 
 #include "Game/BaseGameSceneManager.h"
@@ -33,6 +35,8 @@ ChooseCaptainsSceneV2::~ChooseCaptainsSceneV2()
     {
         delete mTicker;
     }
+    // PORT: the goalie labels live outside the package, which is freed after this.
+    PortFEReleaseClones();
 }
 
 /**
@@ -158,6 +162,8 @@ void ChooseCaptainsSceneV2::Update(float fDeltaT)
     // PORT: the online session decides when both teams may advance.
     if (PortOnlineGameCaptainsUpdate(this, fDeltaT))
         return;
+    if (GameInfoManager::Instance()->IsInFriendlyMode() && !GameInfoManager::Instance()->mIsInStrikers101Mode)
+        PortLabMenuFrame();
     FEPresentation* pPresentation = m_pFEScene->m_pFEPackage->GetPresentation();
     TLSlide* pCurrentSlide = pPresentation->m_currentSlide;
 

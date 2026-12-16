@@ -7,6 +7,7 @@
 #include "Game/Ball.h"
 #include "Game/Field.h"
 #include "Game/MathHelpers.h"
+#include "port/character_roles.h"
 
 // Global helper/script-question declarations hoisted from block scope so they
 // resolve to global symbols (Fuzzy is now a namespace, not a class).
@@ -52,6 +53,7 @@ extern float ReceivingPass(cFielder*);
 extern float WideOpen(cFielder*);
 extern float ReceivingVolleyPassDelayed(cPlayer*);
 extern float Aggressive(cFielder*);
+extern float PortSlider(cFielder*); // PORT: character roles
 extern float NearToBall(cPlayer*);
 extern float ClosingTo(cPlayer*, cPlayer*);
 extern float AtIdealDistanceForTackling(cPlayer*, cPlayer*);
@@ -758,7 +760,10 @@ FuzzyVariant Fuzzy::ShouldIAttemptOneTimer(cFielder* TheFielder)
             {
                 FuzzyVariant returnValue(1.0f);
                 SkillTweaks* pSkillTweaks = SkillTweaks::GetSkillTweaks(g_pCurrentlyUpdatingTeam->m_nSide);
-                returnValue.SelectionChance = CalcSelectChance(pSkillTweaks->Off_VolleyOneTimerChance, Shooter(TheFielder));
+                // PORT: character roles: a first-time shot from a perfect pass is the best chance there is,
+                // whoever it falls to.
+                returnValue.SelectionChance = PortCharacterPerfectShotChoice(
+                    CalcSelectChance(pSkillTweaks->Off_VolleyOneTimerChance, Shooter(TheFielder)), TheFielder->m_eCharacterClass);
                 if (fConfidence > fBestConfidence)
                 {
                     fBestConfidence = fConfidence;
@@ -1302,6 +1307,11 @@ FuzzyVariant Fuzzy::GoodPassTargetFrom(cFielder* TheTargetFielder, cFielder* The
             }
         }
     }
+
+    // PORT: character roles: the computer feeds its shooter. The disc doubles this for a captain
+    // who could take a Super Strike; with those off nothing told it who shoots best.
+    if (TheTargetFielder != NULL && TheBallOwner != NULL)
+        bestValue.mData.f *= PortCharacterPassTarget(TheBallOwner->m_eCharacterClass, TheTargetFielder->m_eCharacterClass);
 
     bestValue.Confidence = fBestConfidence;
     return bestValue;
@@ -2261,7 +2271,7 @@ FuzzyVariant Fuzzy::GetBestLooseBallAction(cFielder* TheFielder)
             }
 
             SkillTweaks* pSkillTweaks = SkillTweaks::GetSkillTweaks(g_pCurrentlyUpdatingTeam->m_nSide);
-            float fSelectChance = CalcSelectChance(pSkillTweaks->Def_SlideAttackChance, Aggressive(TheFielder));
+            float fSelectChance = CalcSelectChance(pSkillTweaks->Def_SlideAttackChance, PortSlider(TheFielder)); // PORT: a slide is Skill's
             float fStallingGreater = FGREATER(Stalling(g_pScriptOtherTeam), fDifficulty);
             if (fStallingGreater >= fSelectChance)
             {

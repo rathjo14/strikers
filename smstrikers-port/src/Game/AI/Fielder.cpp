@@ -1,5 +1,9 @@
 #include "port/region.h"  // PORT: one binary, three discs
 #include "port/rollback.h"
+#include "port/goalie_types.h"
+#include "port/character_roles.h"
+#include "port/tackle_state.h"
+#include "port/match_report.h"
 #include "Game/AI/Fielder.h"
 #include "Game/MathHelpers.h"
 #include "Game/AI/FielderActions.h"
@@ -575,6 +579,17 @@ void cFielder::CollideWithCharacterCallback(CollisionPlayerPlayerData* pData)
         if (!hitteeIsHitter)
             return;
 
+        // PORT: character roles: a carrier stronger than the tackler may shrug the check off, and one
+        // in a deke may dodge a less skilful tackler. Asked with or without the ball: a check that was
+        // ridden stays ridden once the ball has gone.
+        if (!PortTackleLands(pFielderCollidedWith, pFielderCollidedWith->m_eCharacterClass, this, m_eCharacterClass, m_pBall != 0,
+                             PortTackleState(this)))
+        {
+            if (PortTackleTumbles(pFielderCollidedWith)) // a deke beat it
+                pFielderCollidedWith->InitActionSlideAttackFailReact();
+            return;
+        }
+
         float thisRadius, otherRadius;
         m_pPhysicsCharacter->m_pPlayerPlayerColumn->GetRadius(&thisRadius);
         pFielderCollidedWith->m_pPhysicsCharacter->m_pPlayerPlayerColumn->GetRadius(&otherRadius);
@@ -623,6 +638,17 @@ void cFielder::CollideWithCharacterCallback(CollisionPlayerPlayerData* pData)
 
         if (m_eActionState == ACTION_HIT)
             return;
+
+        // PORT: character roles: a carrier stronger than the slider may ride the slide, and one in a
+        // deke may dodge a less skilful slider; a slide that was ridden stays ridden once the ball has
+        // gone.
+        if (!PortTackleLands(pFielderCollidedWith, pFielderCollidedWith->m_eCharacterClass, this, m_eCharacterClass, m_pBall != 0,
+                             PortTackleState(this)))
+        {
+            if (PortTackleTumbles(pFielderCollidedWith)) // a deke beat it
+                pFielderCollidedWith->InitActionSlideAttackFailReact();
+            return;
+        }
 
         s16 nHitteeToHitterFacingDelta = pFielderCollidedWith->GetFacingDeltaToPosition(m_v3Position);
         s16 nHitterToHitteeFacingDelta = GetFacingDeltaToPosition(pFielderCollidedWith->m_v3Position);
@@ -675,6 +701,13 @@ void cFielder::CollideWithCharacterCallback(CollisionPlayerPlayerData* pData)
                 }
                 else
                 {
+                    // PORT: character roles: two slides met and this one is the quicker. When the other
+                    // player has the ball (it picked it up mid-slide) and is the stronger, it may ride
+                    // this slide like any other; without this the roll said "rode it" and it went down.
+                    if (!PortTackleLands(this, m_eCharacterClass, pFielderCollidedWith, pFielderCollidedWith->m_eCharacterClass,
+                                         pFielderCollidedWith->m_pBall != 0, 0))
+                        return;
+
                     if (pFielderCollidedWith->m_pBall != 0)
                         DoPenaltyCardBooking(pFielderCollidedWith, PEN_TYPE_SLIDE_WITH_BALL);
                     else
@@ -1438,7 +1471,9 @@ void cFielder::CalcRegularShot(nlVector3& rv3Vel, nlVector3& rv3Target)
     }
     else
     {
-        fAccuracyScale = fShotTime * (1.1f - fShotValue);
+        // PORT: fShotTime is the shot's speed, so a role's harder shot would also scatter wider
+        // and a softer one tighter; dividing its scale out leaves the scatter as the disc has it.
+        fAccuracyScale = fShotTime / PortCharacterShotSpeedScale(m_eCharacterClass) * (1.1f - fShotValue);
     }
 
     GameTweaks* pGameTweaks = g_pGame->m_pGameTweaks;
@@ -1493,6 +1528,23 @@ void cFielder::CalcRegularShot(nlVector3& rv3Vel, nlVector3& rv3Target)
             1.0f,
             fShotValue);
     }
+
+    // PORT: the defending goalie's type; 1 for the standard goalie, which leaves the chance as it was.
+    fShotValue *= PortGoalieBeatenScale(pGoalie->m_pTeam->m_nSide);
+
+    // PORT: character roles: the shooter's Shooting, and for a first-time shot the Passing of the
+    // team-mate it came from. Both 1 with roles off. First-time is as DoRegularShooting has it.
+    const bool bPortFirstTime = m_eActionState == ACTION_ONETIMER || m_eActionState == ACTION_LATE_ONETIMER_FROM_VOLLEY || (m_eActionState == ACTION_SHOT && m_tBallPossessionTimer.GetSeconds() < 0.1f);
+    int nSupplierClass = -1;
+    if (bPortFirstTime)
+    {
+        const cPlayer* pSupplier = g_pBall->PortSupplierTo(this);
+        if (pSupplier != NULL && pSupplier->m_pTeam == m_pTeam && pSupplier->m_eClassType == FIELDER)
+            nSupplierClass = pSupplier->m_eCharacterClass;
+    }
+    const float fPortChanceBefore = fShotValue;
+    fShotValue = PortCharacterShotChance(fShotValue, m_eCharacterClass, nSupplierClass);
+    PortMatchReportShot(this, fPortChanceBefore, fShotValue, bPortFirstTime, bIsChipShot);
 
     static FilteredRandomReal randgenMiss;
 
@@ -3481,7 +3533,7 @@ float cFielder::DoFindBestSlideAttackTarget(nlVector3& v3PositionOut, nlVector3&
     FielderTweaks* pTweaks = (FielderTweaks*)m_pTweaks;
     const nlVector3& myPos = m_v3Position;
     float fSpeed = 1.0f;
-    float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2;
+    float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2 * PortCharacterSlideSpeed(m_eCharacterClass); // PORT
 
     if (fSlideSpeed >= 0.0f)
     {
@@ -4459,12 +4511,13 @@ bool cFielder::CanISlideAttack(const nlVector3& v3Position, const nlVector3& v3V
 
     GameTweaks* pGameTweaks = g_pGame->m_pGameTweaks;
 
-    if (nlSqrt(fXDiff * fXDiff + fYDiff * fYDiff, true) < pGameTweaks->fSlideAttackRadius)
+    // PORT: character roles: and the computer starts a slide from as much further away.
+    if (nlSqrt(fXDiff * fXDiff + fYDiff * fYDiff, true) < pGameTweaks->fSlideAttackRadius * PortCharacterSlideReach(m_eCharacterClass))
     {
         FielderTweaks* pTweaks = (FielderTweaks*)m_pTweaks;
         const nlVector3& myPos = m_v3Position;
         float fSpeed = 1.0f;
-        float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2;
+        float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2 * PortCharacterSlideSpeed(m_eCharacterClass); // PORT
 
         if (fSlideSpeed >= 0.0f)
         {
@@ -4520,7 +4573,7 @@ bool cFielder::CanISlideAttack(const nlVector3& v3Position, const nlVector3& v3V
             float fInvLen = nlRecipSqrt(fZero + fLenSq, true);
             FielderTweaks* pTweaks = (FielderTweaks*)m_pTweaks;
             float fSpeedX = 1.0f;
-            float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2;
+            float fSlideSpeed = pTweaks->fRunningWBTurboSpeedLevel2 * PortCharacterSlideSpeed(m_eCharacterClass); // PORT
             float fDesiredVelX = fInvLen * fToInterceptX;
             float fDesiredVelY = fInvLen * fToInterceptY;
             if (fSlideSpeed >= 0.0f)
@@ -4811,7 +4864,10 @@ float cFielder::GetSpeedPowerupAdjusted(float fSpeed)
  */
 float cFielder::GetSlideAttackSpeed()
 {
-    float fSpeed = ((FielderTweaks*)m_pTweaks)->fRunningWBTurboSpeedLevel2;
+    // PORT: character roles: Skill is a slide's reach, and Speed has no part in a slide. The three
+    // places that work out where a slide can get to (below, and twice in CanISlideAttack) scale the
+    // same speed.
+    float fSpeed = ((FielderTweaks*)m_pTweaks)->fRunningWBTurboSpeedLevel2 * PortCharacterSlideSpeed(m_eCharacterClass);
     float fResult = 1.0f;
 
     if (fSpeed >= 0.0f)
@@ -5644,6 +5700,56 @@ void cFielder::PostPhysicsUpdate()
 /**
  * Offset/Address/Size: 0x234C | 0x8001B688 | size: 0x4A0
  */
+// PORT: character roles: a timed deke. A carrier the computer is controlling, with Skill above 3,
+// sidesteps a body check or a slide that is about to reach it. On the disc the computer dekes only
+// when its script next thinks, about once a second, which is seldom the moment a tackle arrives.
+static void PortTimedDekeCheck(cFielder* pCarrier)
+{
+    if (pCarrier->m_pBall == NULL || pCarrier->GetGlobalPad() != NULL)
+        return;
+    if (PortCharacterStat(pCarrier->m_eCharacterClass, PORT_STAT_SKILL) <= 3)
+        return;
+    if (pCarrier->m_eActionState != ACTION_RUNNING_WB && pCarrier->m_eActionState != ACTION_RUNNING_WB_TURBO)
+        return;
+    if (pCarrier->IsBallAwayFromCarrier())
+        return;
+
+    // Close: within a quarter of a second or so of a slide. Coming: aimed within 40 degrees of the carrier.
+    const float fGap = 2.0f;
+    const u16 aAim = 0x1C72;
+
+    cTeam* pOthers = pCarrier->m_pTeam->GetOtherTeam();
+    for (int i = 0; i < 4; i++)
+    {
+        cFielder* pTackler = pOthers->GetFielder(i);
+        if (pTackler == NULL || pTackler->m_tFrozenTimer.m_uPackedTime != 0)
+            continue;
+
+        bool bComing = pTackler->IsSlideTackling();
+        if (!bComing && pTackler->m_eActionState == ACTION_HIT && pTackler->m_pCurrentAnimController != NULL)
+        {
+            // A body check, until its lunge is over (IsHitting counts it from frame 4 only).
+            const cPN_SAnimController* pAnim = pTackler->m_pCurrentAnimController;
+            bComing = (pAnim->m_fTime * (float)pAnim->m_pSAnim->m_nNumKeys) <= 14.0f;
+        }
+        if (!bComing)
+            continue;
+
+        nlPolar toCarrier;
+        nlCartesianToPolar(toCarrier, pCarrier->m_v3Position.x - pTackler->m_v3Position.x, pCarrier->m_v3Position.y - pTackler->m_v3Position.y);
+        if (toCarrier.r > fGap + pCarrier->m_pTweaks->fPhysCapsuleRadius + pTackler->m_pTweaks->fPhysCapsuleRadius)
+            continue;
+        if ((u16)abs_s16((s16)(pTackler->m_aActualFacingDirection - toCarrier.a)) > aAim)
+            continue;
+
+        if (PortTimedDeke(pTackler, pCarrier, pCarrier->m_eCharacterClass))
+        {
+            pCarrier->InitActionDeke(PAD_DEKE);
+            return;
+        }
+    }
+}
+
 void cFielder::Update(float fDeltaT)
 {
     if (mtKickOffWaitTimer.m_uPackedTime != 0)
@@ -5768,6 +5874,11 @@ void cFielder::Update(float fDeltaT)
         if (bNeedDesire)
         {
             CalculateNewDesire();
+        }
+
+        if (bIsGameplay)
+        {
+            PortTimedDekeCheck(this); // PORT
         }
 
         UpdateDesireState(fDeltaT);
@@ -6780,7 +6891,8 @@ bool cFielder::DoAIWindupActionSelection()
         {
             float fReactionRandom = 0.4f * fPerturbPercent;
             float fReactionOffset = nlRandomf(fReactionRandom, &nlDefaultSeed) - 0.5f * fReactionRandom;
-            if (!(fActionScore >= 0.4f + fReactionOffset))
+            // PORT: character roles: the strong stand their ground in a wind-up, the weak get out of it.
+            if (!(fActionScore >= PortCharacterWindupNerve(0.4f, m_eCharacterClass) + fReactionOffset))
                 break;
             EndDesire(false);
             InitDesire(FIELDERDESIRE_DEKE, 0.5f, -1.0f, fvNotSet, fvNotSet);
@@ -6806,7 +6918,8 @@ bool cFielder::DoAIWindupActionSelection()
         {
             float fReactionRandom = 0.6f * fPerturbPercent;
             float fReactionOffset = nlRandomf(fReactionRandom, &nlDefaultSeed) - 0.5f * fReactionRandom;
-            if (!(fActionScore >= 0.6f + fReactionOffset))
+            // PORT: character roles: a good shooter's full charge is never far off, and it waits for it.
+            if (!(fActionScore >= PortCharacterWindupHold(0.6f, m_eCharacterClass) + fReactionOffset))
                 break;
             m_pShotMeter->ShotReleased(this);
             bDidSomething = true;

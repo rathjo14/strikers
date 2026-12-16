@@ -80,6 +80,9 @@ public:
     void CollideWithCharacterCallback(cPlayer* pCharacter, const nlVector3& v3PreBallVelocity);
     void ClearBallEffects();
     void ClearOwner();
+    // PORT: the last player other than `pShooter` to have had the ball, or NULL: who a first-time
+    // shot came from (character roles).
+    cPlayer* PortSupplierTo(const cPlayer* pShooter) const;
 
     ~cBall();
     cBall();

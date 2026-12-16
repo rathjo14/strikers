@@ -1,0 +1,138 @@
+// Windows only, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
+namespace lab
+{
+const char* folder() {
+    static const char* dir = std::getenv("STRIKERS_LAB_DIR");
+    return dir && *dir ? dir : nullptr;
+}
+bool active, menu, confirm;
+bool open = std::getenv("STRIKERS_LAB_SHOW") != nullptr;
+int selected = 0;
+struct State {
+    char id[40], note[128], players[4][32];
+    int pending, width;
+    char qr[100*100+1];
+};
+State state = {};
+Uint64 seen = 0;
+
+bool readState()
+{
+    char path[1300];
+    std::snprintf(path, sizeof path, "%s/state.txt", folder());
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return false;
+    State s = {};
+    bool ok = std::fscanf(f, "%39s\n%127[^\n]\n", s.id, s.note) == 2;
+    for (int i = 0; i < 4; i++)
+        ok = ok && std::fscanf(f, "%31[^\n]\n", s.players[i]) == 1;
+    ok = ok && std::fscanf(f, "%d %d", &s.pending, &s.width) == 2 && s.width >= 0 && s.width < 100;
+    if (ok && s.width)
+        ok = std::fscanf(f, "%10000s", s.qr) == 1 && std::strlen(s.qr) == (size_t)(s.width*s.width);
+    std::fclose(f);
+    if (ok) state = s;
+    return ok;
+}
+
+void key(int code)
+{
+    if (!active || !folder()) return;
+    if (code == SDL_SCANCODE_F8) { open = !open; confirm = false; return; }
+    if (!open) return;
+    if (code == SDL_SCANCODE_F7) { selected = (selected+1)%4; confirm = false; return; }
+    if (code != SDL_SCANCODE_F9 && code != SDL_SCANCODE_F10) return;
+    const bool linked = std::strcmp(state.players[selected], "Guest") != 0;
+    const char* action = "browser";
+    if (linked) {
+        if (code != SDL_SCANCODE_F9) return;
+        if (!confirm) { confirm = true; return; }
+        action = "forget";
+    } else if (code == SDL_SCANCODE_F9) {
+        action = state.pending == selected + 1 ? "cancel" : "pair";
+    }
+    confirm = false;
+    char path[1300];
+    std::snprintf(path, sizeof path, "%s/command.txt", folder());
+    if (FILE* f = std::fopen(path, "wb")) {
+        std::fprintf(f, "%d %s\n", selected+1, action);
+        std::fclose(f);
+    }
+}
+
+void draw()
+{
+    const bool wasActive = active;
+    active = menu && folder();
+    menu = false;
+    if (!active) {
+        if (wasActive) open = confirm = false;
+        return;
+    }
+    const Uint64 now = SDL_GetTicks();
+    if (!wasActive || now - seen >= 250) {
+        if (readState()) seen = now;
+    }
+    if (!wasActive && std::getenv("STRIKERS_LAB_SHOW"))
+        std::fprintf(stderr, "[lab] Drawing panel on %s, QR width %d\n", s_scene, state.width);
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const float scale = screen.y < 600 ? 1.0f : 1.25f;
+    ImGui::SetNextWindowPos(open ? ImVec2(screen.x*.5f, screen.y*.5f) : ImVec2(screen.x-16, 12),
+                            ImGuiCond_Always, open ? ImVec2(.5f,.5f) : ImVec2(1,0));
+    ImGui::SetNextWindowBgAlpha(.97f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(12,35,30,255));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16,12));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.f);
+    ImGui::Begin("##MatchLab", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::SetWindowFontScale(scale);
+    const ImVec4 lime(.76f,.96f,.42f,1);
+    ImGui::TextColored(lime, "%s", open ? "MATCH LAB     F8  Close" : "F8  Match Lab  /  Sign in");
+    if (open) {
+        ImGui::Separator();
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted("F7  Change controller");
+        ImGui::Spacing();
+        for (int i=0;i<4;i++)
+            ImGui::TextColored(i==selected ? lime : ImVec4(.8f,.85f,.83f,1), "%s P%d   %-16s",
+                               i==selected ? ">" : " ", i+1, state.players[i]);
+        ImGui::Spacing();
+        if (std::strcmp(state.players[selected], "Guest") != 0) {
+            ImGui::TextUnformatted(confirm ? "F9  Confirm sign out" : "F9  Sign out");
+        } else {
+            ImGui::TextUnformatted(state.pending == selected+1 ? "F9  Cancel request" : "F9  Show phone QR");
+            ImGui::TextUnformatted("F10 Sign in on this PC");
+        }
+        ImGui::EndGroup();
+        if (state.width && state.pending == selected+1) {
+            ImGui::SameLine(0,20);
+            const int unit = (int)SDL_clamp((screen.y-150)/state.width, 2, 5);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const float edge = (float)(state.width*unit);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(pos, ImVec2(pos.x+edge,pos.y+edge), IM_COL32_WHITE);
+            for (int i=0; i<state.width*state.width; ++i) {
+                if (state.qr[i]!='1') continue;
+                const float x=pos.x+(i%state.width)*unit, y=pos.y+(i/state.width)*unit;
+                dl->AddRectFilled(ImVec2(x,y), ImVec2(x+unit,y+unit), IM_COL32_BLACK);
+            }
+            ImGui::Dummy(ImVec2(edge,edge));
+        }
+        ImGui::Separator();
+        ImGui::TextUnformatted(state.note);
+    } else {
+        for (int i=0;i<4;i++)
+            if (*state.players[i] && std::strcmp(state.players[i],"Guest") != 0)
+                ImGui::Text("P%d  %s", i+1, state.players[i]);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+}
+} // namespace lab
+
+extern "C" void PortLabMenuFrame() { lab::menu = true; }
+extern "C" const char* PortLabRoster()
+{
+    // Read once at kickoff. A new login later cannot claim an earlier result.
+    return lab::folder() && lab::readState() ? lab::state.id : "off";
+}

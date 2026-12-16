@@ -1,4 +1,6 @@
 #include "Game/AI/FielderActions.h"
+#include "port/character_roles.h"
+#include "port/match_report.h"
 #include "port/rollback.h"
 #include "port/simhygiene.h"
 #include "Game/Camera/CameraMan.h"
@@ -826,7 +828,9 @@ void cFielder::asmRunningWB(float fDeltaT)
 
             m_fDesiredSpeed = 0.0f;
 
-            float fTotalDuration = !IsCaptain() ? g_pGame->m_pGameTweaks->fShotWindupTime : m_pShotMeter->GetTotalDuration();
+            // PORT: character roles: the wind-up is as long as the shooter's Shooting makes it.
+            float fTotalDuration = !IsCaptain() ? PortCharacterWindupTime(g_pGame->m_pGameTweaks->fShotWindupTime, m_eCharacterClass)
+                                                : m_pShotMeter->GetTotalDuration();
 
             float fTimeLeft = fTotalDuration - m_pShotMeter->m_fTime;
             if (fTimeLeft < 0.01f)
@@ -1146,6 +1150,7 @@ void cFielder::InitActionDeke(ePadActions padAction)
 
     InitDesire(FIELDERDESIRE_FINISH_ACTION, 0.5f, -1.0f, fvNotSet, fvNotSet);
     SetAction(ACTION_DEKE);
+    PortMatchReportDeke(this); // PORT
 
     mActionDekeVars.bStickWasReset = false;
     mActionDekeVars.bPossibleSuccessfulDeke = false;
@@ -1348,7 +1353,9 @@ void cFielder::ActionDeke(float dt)
         if (mActionDekeVars.bPossibleSuccessfulDeke && GetGlobalPad() == nullptr)
         {
             float fRandomRange = 0.2f * ((FielderTweaks*)m_pTweaks)->fDekeing;
-            float factor = 0.5f;
+            // PORT: character roles: the disc's half is the same whatever the deking rating, which
+            // scales both sides of the comparison below; Skill moves it.
+            float factor = PortCharacterDekeBurstMiss(0.5f, m_eCharacterClass);
 
             bool turboTurn;
             if ((nlRandomf(fRandomRange, &nlDefaultSeed) - (fRandomRange * factor)) > 0.0f)
@@ -1364,11 +1371,13 @@ void cFielder::ActionDeke(float dt)
 
         if (mActionDekeVars.bPossibleTurboMove && mActionDekeVars.bPossibleSuccessfulDeke && !IsInvincible())
         {
+            PortMatchReportDekeBoost(this); // PORT
             m_ePowerup = (ePowerUpType)0x7;
             mnNumPowerups = 1;
             m_pPowerupTarget = nullptr;
             ThrowPowerup();
-            m_tPowerupEffectTime.SetSeconds(0.5f);
+            // PORT: character roles: the burst lasts longer for the more skilful; the disc's is half a second.
+            m_tPowerupEffectTime.SetSeconds(PortCharacterDekeBurst(0.5f, m_eCharacterClass));
         }
 
         SetAction(ACTION_NEED_ACTION);
@@ -1489,6 +1498,9 @@ void cFielder::InitActionHit(cFielder* pTarget)
         return;
     }
 
+    PortTackleBegins(this); // PORT: a new attempt, a new Strength roll
+    PortMatchReportTackleTry(this, pTarget, 0); // PORT
+
     if (pTarget != nullptr)
     {
         cSAnim* pAnim = m_pAnimInventory->GetAnim(0x6E);
@@ -1499,6 +1511,8 @@ void cFielder::InitActionHit(cFielder* pTarget)
         pAnim->GetRootTrans(14.0f / (float)pAnim->m_nNumKeys, &rootTransEnd);
 
         float distance = nlSqrt(CalculateDistanceSquared(rootTransEnd, rootTransStart), true) / 0.3333333f;
+        // PORT: character roles: Strength is a body check's reach: the lunge is longer, and aimed as the longer one.
+        distance *= PortCharacterLungeReach(m_eCharacterClass);
 
         int nInterceptResult = 0;
 
@@ -1550,6 +1564,7 @@ void cFielder::InitActionHit(cFielder* pTarget)
     SetAction(ACTION_HIT);
     SetAnimState(0x6E, true, 0.2f, false, false);
     InitMovementFromAnim(0, v3Zero, 1.0f, false);
+    m_fPortAnimMoveScale = PortCharacterLungeReach(m_eCharacterClass); // PORT: the lunge itself; the next movement puts it back to 1
     PlayRandomCharDialogue(0, VECTORS, 100.0f, -1.0f);
 
     // Create event
@@ -1583,6 +1598,23 @@ void cFielder::ActionHit(float fDeltaT)
 /**
  * Offset/Address/Size: 0x66F4 | 0x8002D22C | size: 0x398
  */
+// PORT: character roles: a stronger attacker knocks its victim further and keeps it down longer, a
+// weaker one the reverse. Called once the victim's knock-down animation and movement are set.
+static void PortScaleKnockDown(cFielder* pVictim, const cPlayer* pAttacker, bool bSlide)
+{
+    if (pAttacker == NULL || pAttacker->m_eClassType != FIELDER || pVictim->m_pCurrentAnimController == NULL)
+        return;
+
+    PortMatchReportKnock(pAttacker, pVictim, bSlide ? 1 : 0);
+
+    const float fKnock = PortCharacterKnockScale(pAttacker->m_eCharacterClass, pVictim->m_eCharacterClass);
+    // A foul, as DoPenaltyCardBooking tells one: the victim has not had the ball for half a second.
+    // On the disc it costs the fouler's side an item; with items off, the victim is up sooner.
+    const float fRise = pVictim->m_tBallUnPossessionTimer.GetSeconds() >= 0.5f ? PortCharacterFoulRise(pVictim->m_eCharacterClass) : 1.0f;
+    pVictim->m_fPortAnimMoveScale = fKnock;
+    pVictim->m_pCurrentAnimController->m_fPlaybackSpeedScale = fRise / fKnock;
+}
+
 bool cFielder::InitActionHitReact(cPlayer* pAttacker, unsigned short desiredFacingDirection, bool bDoFrameLock)
 {
     CleanUpPowerupEffect();
@@ -1635,6 +1667,9 @@ bool cFielder::InitActionHitReact(cPlayer* pAttacker, unsigned short desiredFaci
     SetFacingDirection(desiredFacingDirection + g_HitReactInfo[index].aFacingDirectionOffset);
 
     InitMovementFromAnim(0, v3Zero, 1.0f, false);
+    // PORT: only a body check; a ball or a goalie also knocks a fielder down through here.
+    if (pAttacker->m_eClassType == FIELDER && ((cFielder*)pAttacker)->IsHitting())
+        PortScaleKnockDown(this, pAttacker, false);
 
     if (g_pGame->IsGameplayOrOvertime())
     {
@@ -2084,8 +2119,9 @@ bool cFielder::DoCalcCanDoPerfectPass(cFielder* pPassTarget, const nlVector3& v3
     float fPasseeScore = 0.66999996f * OpenToTheirNet(pPassTarget);
     float fPasserScore = 0.33f * Open(pPassTarget);
 
+    // PORT: character roles: a better passer finds a perfect pass to a team-mate who is less open.
     bool result = false;
-    if (((fPasseeScore + fPasserScore) > 0.72f)
+    if (((fPasseeScore + fPasserScore) > PortCharacterPerfectPassBar(0.72f, m_eCharacterClass))
         && (fDistSqBallToPos > fMinDistToPassTarget)
         && (fDistSqPosToOffNet < fMaxDistToNet)
         && (fDistSqThisToOffNet < fPasserMaxDistToNetSq))
@@ -3766,6 +3802,9 @@ void cFielder::InitActionSlideAttack(cFielder* pTarget, float fTime)
         return;
     }
 
+    PortTackleBegins(this); // PORT: a new attempt, a new Strength roll
+    PortMatchReportTackleTry(this, pTarget, 1); // PORT
+
     v3SlideAttackVelocity = m_v3Velocity;
 
     SetAction(ACTION_SLIDE_ATTACK);
@@ -4180,6 +4219,7 @@ void cFielder::InitActionSlideAttackReact(cPlayer* pAttacker, bool bSkipEvent)
         SetAnimState(SlideAttackReactAnims[(u16)aSlideAttackReact >> 14], true, 0.2f, false, false);
 
         InitMovementFromAnim(0, v3Zero, 1.0f, false);
+        PortScaleKnockDown(this, pAttacker, true); // PORT
 
         if (!bSkipEvent)
         {

@@ -1,4 +1,7 @@
 #include "Game/AI/ShotMeter.h"
+#include "Game/AI/Fielder.h"
+#include "Game/Team.h"
+#include "port/character_roles.h"
 #include "Game/AI/AIPad.h"
 #include "Game/AI/AiUtil.h"
 #include "Game/AI/Scripts/ScriptQuestions.h"
@@ -17,6 +20,25 @@ static inline void CalcScoreValue(cFielder* pFielder, ShotMeter* pMeter);
 /**
  * Offset/Address/Size: 0x6C4 | 0x800627E4 | size: 0x16C
  */
+// PORT: character roles: how long this meter takes to fill: the disc's time for everybody, scaled by
+// the Shooting of the fielder whose meter it is.
+static float PortWindupSeconds(const ShotMeter* pMeter)
+{
+    const float fSeconds = g_pGame->m_pGameTweaks->fShotWindupTime;
+    for (int nSide = 0; nSide < 2; nSide++)
+    {
+        if (g_pTeams[nSide] == NULL)
+            continue;
+        for (int i = 0; i < 4; i++)
+        {
+            cFielder* pFielder = g_pTeams[nSide]->GetFielder(i);
+            if (pFielder != NULL && pFielder->m_pShotMeter == pMeter)
+                return PortCharacterWindupTime(fSeconds, pFielder->m_eCharacterClass);
+        }
+    }
+    return fSeconds;
+}
+
 void ShotMeter::Update(float fDeltaT, bool bHoldTime)
 {
     if (!bHoldTime)
@@ -28,7 +50,7 @@ void ShotMeter::Update(float fDeltaT, bool bHoldTime)
     {
     case SHOT_METER_ACTIVE:
     {
-        if (m_fTime >= g_pGame->m_pGameTweaks->fShotWindupTime)
+        if (m_fTime >= PortWindupSeconds(this)) // PORT
         {
             float fNetDirection = -1.0f;
             cPlayer* pPrevOwner = g_pBall->m_pOwner;
@@ -62,7 +84,7 @@ void ShotMeter::Update(float fDeltaT, bool bHoldTime)
     {
         SkillTweaks* pSkillTweaks = SkillTweaks::GetSkillTweaks(g_pCurrentlyUpdatingTeam->m_nSide);
         float fSTSWindupTime = pSkillTweaks->fSTSWindupTime;
-        float fShotWindupTime = g_pGame->m_pGameTweaks->fShotWindupTime;
+        float fShotWindupTime = PortWindupSeconds(this); // PORT
         if (m_fTime >= fShotWindupTime + fSTSWindupTime)
         {
             if (!bHoldTime)
@@ -141,7 +163,9 @@ void ShotMeter::CalcOneTimerValue(cFielder* pFielder, bool bWasPerfectPass)
         fDistY = g_pBall->m_v3Position.y - v3OffNetLocation2.y;
         fDistZ = g_pBall->m_v3Position.z - v3OffNetLocation2.z;
         fDistX = g_pBall->m_v3Position.x - v3OffNetLocation2.x;
-        float fDistanceValue = InterpolateRangeClamped(0.0f, 1.0f, 20.0f, 7.5f, nlSqrt((fDistX * fDistX) + (fDistY * fDistY) + (fDistZ * fDistZ), true));
+        // PORT: character roles: Shooting is range, here as in PlayerShotDistance.
+        float fDistanceValue = InterpolateRangeClamped(0.0f, 1.0f, 20.0f, 7.5f,
+            nlSqrt((fDistX * fDistX) + (fDistY * fDistY) + (fDistZ * fDistZ), true) / PortCharacterShotRange(pFielder->m_eCharacterClass));
         float fDot = (v3FielderToNet.x * v3BallDirection.x) + (v3FielderToNet.y * v3BallDirection.y) + (v3FielderToNet.z * v3BallDirection.z);
         float fDirectionValue = InterpolateRangeClamped(0.0f, 1.0f, 1.0f, 0.0f, fDot);
 
@@ -170,7 +194,7 @@ float ShotMeter::GetTotalDuration() const
     float fSTSWindupTime;
     SkillTweaks* pSkillTweaks = SkillTweaks::GetSkillTweaks(g_pCurrentlyUpdatingTeam->m_nSide);
     fSTSWindupTime = pSkillTweaks->fSTSWindupTime;
-    fShotWindupTime = g_pGame->m_pGameTweaks->fShotWindupTime;
+    fShotWindupTime = PortWindupSeconds(this); // PORT
     return fShotWindupTime + fSTSWindupTime;
 }
 
@@ -271,13 +295,15 @@ void ShotMeter::ShotReleased(cFielder* pFielder)
     m_eShotMeterState = SHOT_METER_RELEASED;
 
     GameTweaks* pGameTweaks = g_pGame->m_pGameTweaks;
-    if (m_fTime > pGameTweaks->fShotWindupTime)
+    // PORT: character roles: the charge is the share held of the shooter's own wind-up.
+    const float fWindupSeconds = PortCharacterWindupTime(pGameTweaks->fShotWindupTime, pFielder->m_eCharacterClass);
+    if (m_fTime > fWindupSeconds)
     {
         m_fSpeedValue = 1.0f;
     }
     else
     {
-        m_fSpeedValue = Interpolate(0.25f, 1.0f, m_fTime / pGameTweaks->fShotWindupTime);
+        m_fSpeedValue = Interpolate(0.25f, 1.0f, m_fTime / fWindupSeconds);
     }
 
     CalcScoreValue(pFielder, this);

@@ -261,6 +261,10 @@ public:
     /* 0x11C */ EffectsTexturing* m_pEffectsTexturing;
     /* 0x120 */ nlVector3 m_v3ScreenPosition;
 
+    // PORT: scales the ground an animation carries the character over; 1 except while a stronger
+    // or weaker player's knock-down plays (character roles). Set after InitMovementFromAnim.
+    float m_fPortAnimMoveScale;
+
     inline cPoseNode* GetAILayer() const
     {
         return m_pAILayer[0];

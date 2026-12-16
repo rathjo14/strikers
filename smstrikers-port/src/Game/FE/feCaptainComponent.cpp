@@ -3,11 +3,259 @@
 #include "Game/FE/feFinder.h"
 #include "Game/FE/fePresentation.h"
 #include "Game/FE/tlSlide.h"
+#include "Game/FE/feRender.h"
 #include "port/online_game.h"
+#include "port/character_roles.h"
+#include "port/fe_clone.h"
+#include "port/goalie_types.h"
+#include "port/online.h"
 
 extern bool g_e3_Build;
 
 static const char* const SLIDE_IN = "in";
+
+// PORT: the goalie type, a line under the sidekick's name and a copy of it. The name component has
+// the two names on its second slide only, so the label exists from the sidekick step on.
+static const char* const GOALIE_LABEL = "GOALIE_TYPE";
+
+static void UpdateGoalieLabel(IChooseCaptain::NameComponent& name, int side)
+{
+    if (name.mComponent == NULL)
+        return;
+    TLSlide* slide = name.mComponent->GetActiveSlide();
+    if (slide == NULL)
+        return;
+
+    TLTextInstance* sidekick = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mSidekickObjName)));
+    TLTextInstance* captain = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mCaptainObjName)));
+    if (sidekick == NULL || captain == NULL)
+        return;
+
+    TLTextInstance* label = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(GOALIE_LABEL)));
+    if (label == NULL)
+    {
+        label = (TLTextInstance*)PortFEClone(sidekick, GOALIE_LABEL);
+        if (label == NULL)
+            return;
+        PortFEInsertAfter(sidekick, label);
+    }
+
+    // Each frame, as the two names it is placed from can be moving: one more line, the same
+    // distance on as the sidekick's name is from the captain's.
+    const feVector3& from = captain->GetPosition();
+    const feVector3& at = sidekick->GetPosition();
+    PortFESetPosition(label, at.f.x + (at.f.x - from.f.x), at.f.y + (at.f.y - from.f.y), at.f.z);
+    label->m_overloadFlags |= 0x1;
+    label->SetAssetColour(sidekick->GetAssetColour());
+    label->SetString(PortGoalieTypeLabel(PortGoalieTypeChosen(side)));
+    label->m_bVisible = sidekick->m_bVisible && !PortOnlineActive();
+}
+
+// PORT: the stat bars, in the column the two grids leave free down the middle of the screen. Each
+// stat is its name with bars under it either side of the centre line: the home team's grow to the
+// left and the away team's to the right, the captain's over the sidekick's. The names are copies of
+// a captain's name made children of the scene's Layer, whose units these are: 640 by 480 about the
+// centre of the screen, y up. The bars are rectangles hung off the first name.
+namespace
+{
+const float kStatTop = 96.0f;              // the first name's centre
+const float kStatPitch = 42.0f;            // one name to the next
+const float kStatNameScale = 0.42f;
+const float kStatGap = 2.0f;               // centre line to a bar
+const float kStatLength = 50.0f;           // a full bar
+const float kStatCaptainTop = 9.0f;        // below a name's centre
+const float kStatCaptainHeight = 7.0f;
+const float kStatSidekickTop = 18.0f;
+const float kStatSidekickHeight = 4.5f;
+const float kStatLegendTop = 208.0f;       // below the first name's centre
+const float kStatLegendPitch = 13.0f;
+const float kStatLegendScale = 0.32f;
+const float kStatEase = 0.3f;              // of what is left of a bar's change, each update
+
+const nlColour kStatCaptainColour = { { 255, 206, 40, 255 } };
+const nlColour kStatSidekickColour = { { 240, 244, 250, 255 } };
+const nlColour kStatTrackColour = { { 6, 20, 52, 150 } };
+
+const unsigned short kStatCaptainWord[] = { 'C', 'A', 'P', 'T', 'A', 'I', 'N', 0 };
+const unsigned short kStatSidekickWord[] = { 'S', 'I', 'D', 'E', 'K', 'I', 'C', 'K', 0 };
+
+// A row is four bars and the four tracks they run along.
+enum { kStatRowRects = 8, kStatRects = PORT_STAT_COUNT * kStatRowRects };
+
+struct StatPanel
+{
+    TLTextInstance* names[PORT_STAT_COUNT];
+    TLTextInstance* legend[2];
+    PortFERect rects[kStatRects];
+    float shown[2][2][PORT_STAT_COUNT];   // by side, by captain or sidekick: the lengths drawn
+    bool wanted;                          // asked for by the captains' step, each update
+};
+
+StatPanel s_stats;
+
+TLTextInstance* MakeStatText(const TLTextInstance* source, TLInstance* after, const char* name, const unsigned short* string, float y, float scale,
+                             const nlColour& colour)
+{
+    TLTextInstance* text = (TLTextInstance*)PortFEClone(source, name);
+    if (text == NULL)
+        return NULL;
+
+    // Lives as long as what it is put after, and centred on x = 0.
+    text->m_fStartTime = after->m_fStartTime;
+    text->m_fDuration = after->m_fDuration;
+    text->m_DrawOptions = (text->m_DrawOptions & ~0xFul) | 1;
+    text->SetAssetPosition(0.0f, y, 0.0f);
+    text->SetAssetScale(scale, scale, 1.0f);
+    text->SetAssetColour(colour);
+    text->SetString(string);
+    text->m_bVisible = false;
+    PortFEInsertAfter(after, text);
+    return text;
+}
+
+void ForgetStatPanel()
+{
+    PortFEForgetRects();
+    for (int i = 0; i < PORT_STAT_COUNT; i++)
+        s_stats.names[i] = NULL;
+    s_stats.legend[0] = NULL;
+    s_stats.legend[1] = NULL;
+    s_stats.wanted = false;
+}
+
+// A fielder's five stats as bar lengths, a fifth of the bar a point. False, leaving `out` alone, for
+// anything that is not a fielder.
+bool StatLengths(int characterClass, float out[PORT_STAT_COUNT])
+{
+    if (characterClass < 0 || characterClass >= NUM_FIELDER_CLASSES)
+        return false;
+    for (int i = 0; i < PORT_STAT_COUNT; i++)
+        out[i] = (float)PortCharacterStat(characterClass, i) / 5.0f;
+    return true;
+}
+
+void BuildStatPanel(IChooseCaptain& chooser)
+{
+    ForgetStatPanel();
+
+    // Online the roles are off and the screen is the session's, so it is left as it was.
+    if (PortOnlineActive())
+        return;
+
+    IChooseCaptain::NameComponent& name = chooser.mNameComponents[0];
+    if (name.mComponent == NULL || name.mComponent->GetActiveSlide() == NULL)
+        return;
+    const TLTextInstance* source = FEFinder<TLTextInstance, 3>::Find<TLSlide>(name.mComponent->GetActiveSlide(),
+                                                                             InlineHasher(nlStringLowerHash(name.mCaptainObjName)));
+    if (source == NULL)
+        return;
+
+    const nlColour white = { { 255, 255, 255, 255 } };
+    static const char* const names[PORT_STAT_COUNT] = { "STAT_NAME_0", "STAT_NAME_1", "STAT_NAME_2", "STAT_NAME_3", "STAT_NAME_4" };
+    for (int i = 0; i < PORT_STAT_COUNT; i++)
+        s_stats.names[i] = MakeStatText(source, name.mComponent, names[i], PortCharacterStatLabel(i), kStatTop - kStatPitch * (float)i, kStatNameScale,
+                                        white);
+    s_stats.legend[0] = MakeStatText(source, name.mComponent, "STAT_LEGEND_0", kStatCaptainWord, kStatTop - kStatLegendTop, kStatLegendScale,
+                                     kStatCaptainColour);
+    s_stats.legend[1] = MakeStatText(source, name.mComponent, "STAT_LEGEND_1", kStatSidekickWord, kStatTop - kStatLegendTop - kStatLegendPitch,
+                                     kStatLegendScale, kStatSidekickColour);
+
+    for (int side = 0; side < 2; side++)
+        for (int who = 0; who < 2; who++)
+            for (int i = 0; i < PORT_STAT_COUNT; i++)
+                s_stats.shown[side][who][i] = 0.0f;
+}
+
+// One rectangle, given in the Layer's units and stored in those of the name it hangs off.
+void SetStatRect(PortFERect& rect, float x0, float top, float x1, float bottom, const nlColour& colour)
+{
+    rect.x0 = x0 / kStatNameScale;
+    rect.x1 = x1 / kStatNameScale;
+    rect.y0 = top / kStatNameScale;
+    rect.y1 = bottom / kStatNameScale;
+    rect.colour = colour;
+}
+
+void UpdateStatPanel(IChooseCaptain& chooser)
+{
+    const bool show = s_stats.wanted && !PortOnlineActive();
+    s_stats.wanted = false;
+
+    TLTextInstance* owner = s_stats.names[0];
+    if (owner == NULL)
+        return;
+
+    for (int i = 0; i < PORT_STAT_COUNT; i++)
+        if (s_stats.names[i] != NULL)
+            s_stats.names[i]->m_bVisible = show;
+    for (int i = 0; i < 2; i++)
+        if (s_stats.legend[i] != NULL)
+            s_stats.legend[i]->m_bVisible = show;
+
+    if (!show)
+    {
+        PortFESetRects(owner, NULL, 0);
+        return;
+    }
+
+    for (int side = 0; side < 2; side++)
+    {
+        // Who the side's bars are for: what is highlighted while it is being chosen, what was
+        // chosen after that.
+        int captain = CHARACTER_CLASS_INVALID;
+        int sidekick = CHARACTER_CLASS_INVALID;
+        switch (chooser.mComponentState[side].mCurrentPhase)
+        {
+        case PHASE_CHOOSING_CAPTAIN:
+            captain = ConvertToCharacterClass(chooser.mCaptainGridComponents[side]->GetSelectedItem());
+            break;
+        case PHASE_CHOOSING_SIDEKICK:
+            captain = ConvertToCharacterClass((eTeamID)chooser.mHomeAwayTeam[side]);
+            sidekick = ConvertToCharacterClass(chooser.mSidekickGridComponents[side]->GetSelectedItem());
+            break;
+        case PHASE_READY:
+            captain = ConvertToCharacterClass((eTeamID)chooser.mHomeAwayTeam[side]);
+            sidekick = ConvertToCharacterClass((eSidekickID)chooser.mHomeAwaySidekicks[side]);
+            break;
+        default:
+            break;
+        }
+
+        // The Super Team keeps its secrets while it is locked, as its name does.
+        if (captain == MYSTERY && !GameInfoManager::Instance()->IsSuperTeamUnlocked())
+            captain = CHARACTER_CLASS_INVALID;
+
+        // Nothing for a side with nobody on it yet, and no second bar for the Super Team: it skips
+        // the sidekick step, which leaves the side's last sidekick in mHomeAwaySidekicks.
+        float target[2][PORT_STAT_COUNT] = {};
+        if (StatLengths(captain, target[0]) && captain != MYSTERY)
+            StatLengths(sidekick, target[1]);
+
+        const float sign = side == 0 ? -1.0f : 1.0f;
+        for (int i = 0; i < PORT_STAT_COUNT; i++)
+        {
+            PortFERect* row = &s_stats.rects[i * kStatRowRects + side * 4];
+            const float y = -kStatPitch * (float)i;   // from the first name's centre, which the rectangles are drawn about
+            for (int who = 0; who < 2; who++)
+            {
+                float& shown = s_stats.shown[side][who][i];
+                shown += (target[who][i] - shown) * kStatEase;
+
+                const float top = y - (who == 0 ? kStatCaptainTop : kStatSidekickTop);
+                const float bottom = top - (who == 0 ? kStatCaptainHeight : kStatSidekickHeight);
+                // The track is what is left of the full length past the bar's end, so no two
+                // rectangles overlap: the front end draws quads at one depth in an order of its own.
+                const float from = sign * kStatGap;
+                const float end = from + sign * kStatLength * shown;
+                SetStatRect(row[who], end, top, from + sign * kStatLength, bottom, kStatTrackColour);
+                SetStatRect(row[2 + who], from, top, end, bottom, who == 0 ? kStatCaptainColour : kStatSidekickColour);
+            }
+        }
+    }
+
+    PortFESetRects(owner, s_stats.rects, kStatRects);
+}
+}   // namespace
 
 /**
  * Offset/Address/Size: 0x1DF4 | 0x800BF790 | size: 0x14
@@ -37,6 +285,9 @@ IChooseCaptain::~IChooseCaptain()
     delete mCaptainGridComponents[1];
     delete mSidekickGridComponents[0];
     delete mSidekickGridComponents[1];
+
+    // PORT: the stat bars went with the scene's copies.
+    ForgetStatPanel();
 }
 
 /**
@@ -134,7 +385,14 @@ UpdateResult IChooseCaptain::Update(float dt)
             continue;
         }
 
-        if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
+        // PORT: X steps the side's goalie type while its sidekick is being chosen.
+        if (!PortOnlineActive() && mComponentState[side].mCurrentPhase == PHASE_CHOOSING_SIDEKICK
+            && g_pFEInput->JustPressed(inputpad, 0x400, false, NULL))
+        {
+            PortGoalieTypeCycle(side);
+            FEAudio::PlayAnimAudioEvent(side == 0 ? "sfx_character_select_left" : "sfx_character_select_right", false);
+        }
+        else if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
         {
             goback = 0;
 
@@ -283,6 +541,8 @@ UpdateResult IChooseCaptain::Update(float dt)
         return UPDATE_GO_FORWARD;
     }
 
+    // PORT: the stat bars are for this step alone; the sides step has the middle of the screen.
+    s_stats.wanted = true;
     UpdateAsyncImages();
 
     return UPDATE_OK;
@@ -296,6 +556,11 @@ void IChooseCaptain::UpdateAsyncImages()
     int j;
     int i;
     bool canswapcaptains;
+
+    // PORT: here because this runs on both halves of the screen, captains and sides.
+    UpdateGoalieLabel(mNameComponents[0], 0);
+    UpdateGoalieLabel(mNameComponents[1], 1);
+    UpdateStatPanel(*this);
 
     for (j = 0; j < 3; j++)
     {
@@ -471,6 +736,9 @@ void IChooseCaptain::SceneCreated(FEPresentation* presentation)
 
     mComponentState[0].SetCurrentPhase(PHASE_CHOOSING_CAPTAIN);
     mComponentState[1].SetCurrentPhase(PHASE_IDLE);
+
+    // PORT: the stat bars.
+    BuildStatPanel(*this);
 }
 
 /**

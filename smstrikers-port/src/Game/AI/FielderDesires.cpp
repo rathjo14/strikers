@@ -1,4 +1,6 @@
 #include "Game/AI/FielderDesires.h"
+#include "port/character_roles.h"
+#include "port/match_report.h"
 #include "port/rollback.h"
 #include "PowerPC_EABI_Support/Runtime/runtime.h"
 
@@ -3116,6 +3118,7 @@ void cFielder::InitDesireWindupShot()
 {
     if (m_pBall != NULL)
     {
+        PortMatchReportWindup(this); // PORT
         if (!IsBallAwayFromCarrier())
         {
             DoResetShotMeter(0.0f);
@@ -3156,7 +3159,8 @@ void cFielder::DesireWindupShot(float fDeltaT)
 
             m_DesireWindupForShotVars.bIsBallAwayFromCarrier = false;
 
-            m_DesireCommonVars.tMiscTimer.SetSeconds(g_pGame->m_pGameTweaks->fShotWindupTime / 3.0f);
+            // PORT: character roles: the computer thinks three times in a wind-up, however long this shooter's is.
+            m_DesireCommonVars.tMiscTimer.SetSeconds(PortCharacterWindupTime(g_pGame->m_pGameTweaks->fShotWindupTime, m_eCharacterClass) / 3.0f);
         }
         else
         {
@@ -3175,7 +3179,7 @@ void cFielder::DesireWindupShot(float fDeltaT)
         }
         else
         {
-            float fTimer = (g_pGame->m_pGameTweaks->fShotWindupTime / 3.0f) - 0.05f;
+            float fTimer = (PortCharacterWindupTime(g_pGame->m_pGameTweaks->fShotWindupTime, m_eCharacterClass) / 3.0f) - 0.05f; // PORT
             float fMinTimer = 0.1f;
             fMinTimer = (fMinTimer >= fTimer) ? fMinTimer : fTimer;
             m_DesireCommonVars.tMiscTimer.SetSeconds(fMinTimer);

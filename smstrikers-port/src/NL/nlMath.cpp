@@ -398,7 +398,7 @@ float nlRandomf(float fMin, float fMax, unsigned int* pSeed)
 
     float range = fMax - fMin;
     float scale = (1.0f / 2147483647.0f) * range;
-    if (g_simLockstep && pSeed == &nlDefaultSeed) pSeed = PortRngStream();   // PORT: separates simulation and cosmetic draws
+    if ((g_simLockstep || PortRngPinned()) && pSeed == &nlDefaultSeed) pSeed = PortRngStream();   // PORT: separates simulation and cosmetic draws; off line, a sound's draws
     mod = (seed = *pSeed) % 0x7FFFFFFFu;
     next = seed ^ 0x1d872b41;
     temp = next ^ (next >> 5);
@@ -417,7 +417,7 @@ float nlRandomf(float fMax, unsigned int* pSeed)
     unsigned int mod;
     unsigned int seed;
 
-    if (g_simLockstep && pSeed == &nlDefaultSeed) pSeed = PortRngStream();   // PORT: separates simulation and cosmetic draws
+    if ((g_simLockstep || PortRngPinned()) && pSeed == &nlDefaultSeed) pSeed = PortRngStream();   // PORT: separates simulation and cosmetic draws; off line, a sound's draws
     mod = (seed = *pSeed) % 0x7FFFFFFFu;
     next = seed ^ 0x1d872b41;
     temp = next ^ (next >> 5);
@@ -433,7 +433,7 @@ uint nlRandom(uint range, uint* seed)
     uint next;
     uint temp;
 
-    if (g_simLockstep && seed == &nlDefaultSeed) seed = PortRngStream();   // PORT: separates simulation and cosmetic draws
+    if ((g_simLockstep || PortRngPinned()) && seed == &nlDefaultSeed) seed = PortRngStream();   // PORT: separates simulation and cosmetic draws; off line, a sound's draws
     /* PORT: PowerPC's divwu does not trap on a zero divisor and x86's div does. */
     uint result = (range != 0) ? (*seed % range) : 0u;
     next = *seed ^ 0x1d872b41;

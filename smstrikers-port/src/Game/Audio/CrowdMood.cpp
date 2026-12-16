@@ -107,6 +107,7 @@ static void WarmRandomStream(const RANDOM_STREAMS& RandomStreams, T* pStream)
         pStream->Purge();
     }
 
+    PortRngSound portRngSound;   // PORT: reached only when audio runs
     unsigned long randomIndex = nlRandom(RandomStreams.Count, &nlDefaultSeed);
     const char* filename = RandomStreams.Files[randomIndex];
 
@@ -368,6 +369,7 @@ static bool PlayVocal(const CROWD_VOCAL_DEFINITION& VocalDef, CROWD_STATE::VOCAL
         {
             ___blank("Playing vocal\n");
 
+            PortRngSound portRngSound;   // PORT: reached only when audio runs; covers NextAt below
             float randVol = nlRandomf(VocalDef.VolumeRange, &nlDefaultSeed);
             float scalar = 127.0f;
             float vocalVol = VocalDef.Volume;
@@ -445,6 +447,7 @@ void PlayMoodDef(MOOD_DEFINITION& MoodDef)
         {
             unsigned char pan;
             GCAudioStreaming::AudioStreamBuffer* pBuf;
+            PortRngSound portRngSound;   // PORT: reached only when audio runs
 
             pan = (unsigned char)nlRandom(0x7F, &nlDefaultSeed);
             pBuf = g_CrowdAudio.pHeckleStream->m_Buffers[0];

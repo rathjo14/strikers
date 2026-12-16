@@ -1,4 +1,5 @@
 #include "Game/SH/SHChooseSides.h"
+#include "port/match_link.h"
 
 #include "Game/FE/feFinder.h"
 #include "Game/FE/feHelpFuncs.h"
@@ -646,6 +647,8 @@ void SHChooseSides2::BindChooseSideInstances()
  */
 void SHChooseSides2::Update(float fDeltaT)
 {
+    if (mContext == FRIENDLY)
+        PortLabMenuFrame();
     BaseSceneHandler::Update(fDeltaT);
     mButtons.CentreButtons();
 

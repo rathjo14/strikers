@@ -9,6 +9,7 @@
 #include "NL/nlConfig.h"
 #include "NL/nlPrint.h"
 #include "NL/nlMath.h"
+#include "port/lockstep.h"
 #include "Game/GameInfo.h"
 #include "Game/Team.h"
 #include "Game/Player.h"
@@ -160,6 +161,7 @@ bool Audio::TrackMgrFileNameParamLookup(const char* param, char* out, unsigned l
         {
             u32 num = atoi(param + 4);
             const char* format = num < 10 ? "%d" : "%02d";
+            PortRngSound portRngSound;   // PORT: a stream's name is asked for only when audio runs
             nlSNPrintf(out, size, format, nlRandom(num, &nlDefaultSeed) + 1);
             break;
         }

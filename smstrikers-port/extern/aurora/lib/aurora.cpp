@@ -369,7 +369,7 @@ void resolve() {
 bool begin_frame() noexcept {
   ZoneScoped;
 #ifdef AURORA_ENABLE_GX
-  {
+  if (!webgpu::g_headless) {
     if (!window::is_presentable()) {
       webgpu::release_surface();
       return false;
@@ -502,7 +502,7 @@ void end_frame() noexcept {
         imgui::render(pass, imguiDrawData);
         pass.End();
       }
-    } else {
+    } else if (!webgpu::g_headless) {
       Log.info("Skipping present; window not presentable");
     }
     capture::record(encoder);   // smstrikers-port

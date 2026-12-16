@@ -24,6 +24,7 @@
 #include "Game/Audio/StreamTrack.h"
 #include "Game/Render/NetMesh.h"
 #include "NL/nlMath.h"
+#include "port/lockstep.h"
 #include "NL/nlConfig.h"
 #include "NL/nlString.h"
 #include "NL/nlTask.h"
@@ -616,6 +617,7 @@ void Audio::AudioEventHandler(Event* pEvent, void* data)
         Audio::eCharSFX bowserHowlSFX[3] = {
             (Audio::eCharSFX)0x57, (Audio::eCharSFX)0x58, (Audio::eCharSFX)0x59
         };
+        PortRngSound portRngSound;   // PORT: reached only when audio runs
         pBowser->PlaySFX(
             bowserHowlSFX[nlRandom(3, &nlDefaultSeed)],
             (PosUpdateMethod)1,
@@ -634,6 +636,7 @@ void Audio::AudioEventHandler(Event* pEvent, void* data)
         pBowser->m_pCharacterSFX->Stop((Audio::eCharSFX)0x5B, cGameSFX::SFX_STOP_FIRST);
 
         Audio::eCharSFX bowserChargeSFX[2] = { (Audio::eCharSFX)0x5A, (Audio::eCharSFX)0x5B };
+        PortRngSound portRngSound;   // PORT: reached only when audio runs
         pBowser->PlaySFX(
             bowserChargeSFX[nlRandom(2, &nlDefaultSeed)],
             (PosUpdateMethod)1,

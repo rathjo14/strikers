@@ -38,4 +38,16 @@ public:
 void PortFESceneSetOpacity(const FEScene* scene, float opacity);
 void PortFESceneForget(const FEScene* scene);
 
+// PORT: solid rectangles drawn along with an instance, in its space and at its opacity, so they
+// move and fade with it: the captain screen's stat bars hang off their labels this way. `rects` is
+// kept, not copied. A count of 0 takes the instance's rectangles off, which has to happen before
+// the instance is freed.
+struct PortFERect
+{
+    float x0, y0, x1, y1;
+    nlColour colour;
+};
+void PortFESetRects(const TLInstance* owner, const PortFERect* rects, int count);
+void PortFEForgetRects();
+
 #endif // _FERENDER_H_

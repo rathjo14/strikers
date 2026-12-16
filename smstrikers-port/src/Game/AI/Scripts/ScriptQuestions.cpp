@@ -1,4 +1,5 @@
 #include "Game/AI/Scripts/ScriptQuestions.h"
+#include "port/character_roles.h"
 #include "Game/AI/Scripts/ScriptCaching.h"
 #include "Game/FormationDefines.h"
 #include "Game/AI/AiUtil.h"
@@ -497,7 +498,21 @@ float Aggressive(cFielder* fielder)
     }
 
     FielderTweaks* pTweaks = (FielderTweaks*)fielder->m_pTweaks;
-    return pTweaks->fAggression;
+    // PORT: character roles: the computer leans to what the character is good at.
+    return pTweaks->fAggression + PortCharacterChoiceRating(fielder->m_eCharacterClass, PORT_STAT_STRENGTH);
+}
+
+// PORT: character roles: the rating a slide's die is made from. A slide is Skill's and a body check
+// Strength's; the disc makes both dice from aggression.
+float PortSlider(cFielder* fielder)
+{
+    if (fielder == NULL)
+    {
+        return 0.0f;
+    }
+
+    FielderTweaks* pTweaks = (FielderTweaks*)fielder->m_pTweaks;
+    return pTweaks->fAggression + PortCharacterChoiceRating(fielder->m_eCharacterClass, PORT_STAT_SKILL);
 }
 
 /**
@@ -511,7 +526,7 @@ float Shooter(cFielder* fielder)
     }
 
     FielderTweaks* pTweaks = (FielderTweaks*)fielder->m_pTweaks;
-    return pTweaks->fShooting;
+    return pTweaks->fShooting + PortCharacterChoiceRating(fielder->m_eCharacterClass, PORT_STAT_SHOOTING); // PORT
 }
 
 /**
@@ -525,7 +540,7 @@ float Passer(cFielder* fielder)
     }
 
     FielderTweaks* pTweaks = (FielderTweaks*)fielder->m_pTweaks;
-    return pTweaks->fPassing;
+    return pTweaks->fPassing + PortCharacterChoiceRating(fielder->m_eCharacterClass, PORT_STAT_PASSING); // PORT
 }
 
 /**
@@ -539,7 +554,7 @@ float Deker(cFielder* fielder)
     }
 
     FielderTweaks* pTweaks = (FielderTweaks*)fielder->m_pTweaks;
-    return pTweaks->fDekeing;
+    return pTweaks->fDekeing + PortCharacterChoiceRating(fielder->m_eCharacterClass, PORT_STAT_SKILL); // PORT
 }
 
 /**
@@ -1247,7 +1262,11 @@ float PlayerShotDistance(cFielder* pFielder)
     nlVector3 v;
     nlVec3Set(v, pFielder->m_v3Position.x - pOtherNet->m_v3NetLocation.x, pFielder->m_v3Position.y - pOtherNet->m_v3NetLocation.y, pFielder->m_v3Position.z - pOtherNet->m_v3NetLocation.z);
 
-    return NormalizeVal(nlSqrt((v.x * v.x) + (v.y * v.y) + (v.z * v.z), true), g_pGame->m_pFuzzyTweaks->vPlayerShotDistance);
+    // PORT: character roles: Shooting is range. This is the distance part of a shot's value and of
+    // the computer's rating of a shot from here, so a good shooter is worth more from further out
+    // and the computer shoots with it from there.
+    return NormalizeVal(nlSqrt((v.x * v.x) + (v.y * v.y) + (v.z * v.z), true) / PortCharacterShotRange(pFielder->m_eCharacterClass),
+                        g_pGame->m_pFuzzyTweaks->vPlayerShotDistance);
 }
 
 /**
@@ -2235,6 +2254,9 @@ float AtIdealDistanceForTackling(cPlayer* pFielder1, cPlayer* pFielder2)
     float dx = pFielder1->m_v3Position.x - pFielder2->m_v3Position.x;
     float dy = pFielder1->m_v3Position.y - pFielder2->m_v3Position.y;
     float distance = nlSqrt(dx * dx + dy * dy, true);
+    // PORT: character roles: a body check is begun from where its lunge reaches, so from further
+    // away by a strong character and from nearer by a weak one.
+    distance /= PortCharacterLungeReach(pFielder1->m_eCharacterClass);
 
     FuzzyTweaks* pFuzzyTweaks = g_pGame->m_pFuzzyTweaks;
 
@@ -2254,6 +2276,24 @@ float PositionIsAtIdealDistanceForShooting(const nlVector3& vPosition, const nlV
     float dx = vPosition.x - vOffNetPosition.x;
     float dy = vPosition.y - vOffNetPosition.y;
     float distance = nlSqrt(dx * dx + dy * dy, true);
+
+    FuzzyTweaks* pFuzzyTweaks = g_pGame->m_pFuzzyTweaks;
+
+    float idealDistance = pFuzzyTweaks->vIdealDistanceForShooting.x;
+    if (distance < idealDistance)
+    {
+        return NormalizeVal(distance, idealDistance - pFuzzyTweaks->vIdealDistanceForShooting.y, idealDistance);
+    }
+    return NormalizeVal(distance, idealDistance + pFuzzyTweaks->vIdealDistanceForShooting.y, idealDistance);
+}
+
+// PORT: character roles: the same question for one shooter, whose range moves the ideal distance.
+float PortIdealShootingDistance(const cPlayer* pShooter, const nlVector3& vPosition, const nlVector3& vOffNetPosition)
+{
+    const float range = pShooter != NULL ? PortCharacterShotRange(pShooter->m_eCharacterClass) : 1.0f;
+    float dx = vPosition.x - vOffNetPosition.x;
+    float dy = vPosition.y - vOffNetPosition.y;
+    float distance = nlSqrt(dx * dx + dy * dy, true) / range;
 
     FuzzyTweaks* pFuzzyTweaks = g_pGame->m_pFuzzyTweaks;
 

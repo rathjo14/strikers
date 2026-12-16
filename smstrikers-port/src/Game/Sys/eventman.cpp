@@ -7,6 +7,7 @@
 #include "NL/nlDLRing.h"
 #include "NL/nlMemory.h"
 #include "port/lockstep.h"
+#include "port/match_report.h"
 
 EventManager* g_pEventManager = 0;
 
@@ -298,6 +299,7 @@ void EventManager::DispatchEvents()
             nlDLRingAddEnd(&pending, e);
             continue;
         }
+        PortMatchReportEvent(e->m_uEventID, &e->m_data); // PORT: the match report reads every event; off unless asked for
         if (m_handlers != 0)
         {
             EventHandler* it = nlDLRingGetStart(m_handlers);

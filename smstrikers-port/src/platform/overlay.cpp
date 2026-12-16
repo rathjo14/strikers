@@ -2,6 +2,7 @@
 // and why game state is pushed here rather than pulled.
 
 #include "port/overlay.h"
+#include "port/match_link.h"
 #include "port/aspect.h"
 #include "port/control.h"
 #include "port/audio.h"
@@ -619,6 +620,10 @@ int PortDebugPopCommand(PortDebugCommand* out)
     return 0;
 }
 
+#ifdef _WIN32
+#include "match_link.inl"
+#endif
+
 // The hotkeys. All function keys, deliberately: Aurora reads the raw keyboard state for the pad
 // bindings regardless of what the event pump does with an event, so a letter here would also press
 // a button.
@@ -628,6 +633,9 @@ void PortOverlayHandleKey(int scancode, int down)
         return;
     if (!down)
         return;
+#ifdef _WIN32
+    lab::key(scancode);
+#endif
     // A lockstep match's pace changes only inside its ticks.
     if (g_simLockstep && (scancode == SDL_SCANCODE_F3 || scancode == SDL_SCANCODE_F4))
         return;
@@ -1880,6 +1888,9 @@ void PortOverlayDraw(void)
     // and inside Aurora's frame, which is where shot has to ask for its readback.
     PortControlPoll();
     PortOnlinePanelDraw();
+#ifdef _WIN32
+    lab::draw();
+#endif
     const bool menu = s_menuOpen;
     if (!menu && !s_enabled)
         return;

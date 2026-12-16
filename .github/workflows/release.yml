@@ -10,7 +10,7 @@ on:
       platform:
         description: 'Build one platform, or all; only all can create a release'
         type: choice
-        options: [all, macos-arm64, linux-x86_64, linux-arm64, windows-x86_64, switch]
+        options: [all, macos-arm64, macos-x86_64, linux-x86_64, linux-arm64, windows-x86_64, switch]
         default: all
       dry_run:
         description: 'Build and upload artifacts, but do not create a release'
@@ -35,12 +35,13 @@ jobs:
           TARGETS: |
             [
               {"name": "macos-arm64", "runner": "macos-15", "archive": "tar.gz"},
+              {"name": "macos-x86_64", "runner": "macos-15-intel", "archive": "tar.gz"},
               {"name": "linux-x86_64", "runner": "ubuntu-24.04", "archive": "tar.gz"},
               {"name": "linux-arm64", "runner": "ubuntu-24.04-arm", "archive": "tar.gz"},
               {"name": "windows-x86_64", "runner": "windows-2022", "archive": "zip"}
             ]
         run: |
-          matrix=$(jq -c --arg p "$PLATFORM" '{include: map(select($p == "all" or .name == $p))}' <<< "$TARGETS")
+          matrix=$(jq -c --arg p "$PLATFORM" --arg tag "$GITHUB_REF_NAME" '{include: map(select(if $p != "all" then .name == $p elif ($tag|contains("-alpha.")) then (.name|startswith("linux-")|not) else true end))}' <<< "$TARGETS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:
@@ -65,7 +66,7 @@ jobs:
         run: brew install ninja
 
       - name: Install Qt (settings app)
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.name != 'macos-x86_64'
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
@@ -87,6 +88,12 @@ jobs:
         run: |
           python3 tools/test_genstubs.py
           python3 tools/test_extract_disc.py
+
+      - name: Target Big Sur on Intel without the newer Qt settings app
+        if: matrix.name == 'macos-x86_64'
+        run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+          echo "SETTINGS=0" >> "$GITHUB_ENV"
 
       - name: Configure
         if: runner.os != 'Linux'
@@ -146,6 +153,16 @@ jobs:
         working-directory: smstrikers-port
         shell: bash
         run: ./tools/package.sh build-aur "strikers-${{ matrix.name }}" "${{ matrix.archive }}"
+
+      - name: Verify Mac architecture and report minimum OS
+        if: runner.os == 'macOS'
+        working-directory: smstrikers-port
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          binary="dist/strikers-$PLATFORM/strikers"
+          lipo -verify_arch "${PLATFORM#macos-}" "$binary"
+          vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: AppImage (Linux)
         id: appimage
@@ -272,15 +289,28 @@ jobs:
         working-directory: artifacts
         run: |
           set -eu
-          for archive in strikers-macos-arm64.tar.gz strikers-linux-x86_64.tar.gz strikers-linux-arm64.tar.gz strikers-windows-x86_64.zip strikers-switch.zip; do
+          for archive in strikers-macos-arm64.tar.gz strikers-macos-x86_64.tar.gz strikers-windows-x86_64.zip strikers-switch.zip; do
             test -s "$archive"
+            case "$archive" in
+              *.zip) unzip -Z1 "$archive" > /tmp/contents ;;
+              *) tar -tzf "$archive" > /tmp/contents ;;
+            esac
+            if grep -Ei '\.(iso|gcm|gcz|ciso|sqlite3|pem|p12)$|controllers\.bin|match-history/|(^|/)\.env$' /tmp/contents; then
+              exit 1
+            fi
           done
-          # Either AppImage may be missing, since that step can fail.
-          sha256sum *.tar.gz *.zip $(ls *.AppImage 2>/dev/null) > SHA256SUMS
+          sha256sum *.tar.gz *.zip $(ls *.AppImage 2>/dev/null || true) > SHA256SUMS
 
       - uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           fail_on_unmatched_files: true
           draft: true
-          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: Strikers ${{ github.ref_name }}
+          body: |
+            Experimental builds for Windows x64, Intel Mac, Apple Silicon Mac and homebrew Switch.
+            Supply your own game data. Use matching builds on both machines.
+            Intel Mac omits the settings app. Put your disc image beside the strikers executable.
+            Switch rooms support Switch players only. Cross-platform desktop play is unverified.
+            Custom roles and goalie types are offline only. Online results do not sync to Match Lab.

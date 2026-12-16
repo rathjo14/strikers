@@ -75,6 +75,60 @@ static float port_SceneOpacity(const FEScene* scene)
     return 1.0f;
 }
 
+// PORT: rectangles hung off instances; see feRender.h.
+static struct
+{
+    const TLInstance* owner;
+    const PortFERect* rects;
+    int count;
+} s_portRects[8];
+static const int kPortRectSlots = sizeof s_portRects / sizeof s_portRects[0];
+static int s_portRectOwners;   // slots in use, so a frame with none costs one test an instance
+static const unsigned long portWhiteTex = glGetTexture("global/white");
+
+static void port_RenderRects(const TLInstance* instance);
+
+void PortFESetRects(const TLInstance* owner, const PortFERect* rects, int count)
+{
+    if (rects == nullptr)
+        count = 0;
+
+    int slot = -1;
+    for (int i = 0; i < kPortRectSlots; i++)
+    {
+        if (s_portRects[i].owner == owner)
+        {
+            slot = i;
+            break;
+        }
+        if (s_portRects[i].owner == nullptr && slot < 0)
+            slot = i;
+    }
+    if (slot < 0 || owner == nullptr)
+        return;
+
+    if (count > 0)
+    {
+        if (s_portRects[slot].owner == nullptr)
+            s_portRectOwners++;
+        s_portRects[slot].owner = owner;
+        s_portRects[slot].rects = rects;
+        s_portRects[slot].count = count;
+    }
+    else if (s_portRects[slot].owner != nullptr)
+    {
+        s_portRects[slot].owner = nullptr;
+        s_portRectOwners--;
+    }
+}
+
+void PortFEForgetRects()
+{
+    for (int i = 0; i < kPortRectSlots; i++)
+        s_portRects[i].owner = nullptr;
+    s_portRectOwners = 0;
+}
+
 /**
  * Offset/Address/Size: 0x16D8 | 0x8020B960 | size: 0xB4
  */
@@ -180,6 +234,10 @@ void FERender::RenderTimeLineAsset(TLInstance* pTLInstance, float fCurrentTime)
     default:
         break;
     }
+
+    // PORT: and whatever rectangles are hung off it.
+    if (s_portRectOwners != 0)
+        port_RenderRects(pTLInstance);
 
     if (pTLInstance->pChildren)
     {
@@ -333,6 +391,76 @@ static inline uintptr_t glAllocSetMatrix(const nlMatrix4& matrix)
         glSetMatrix(handle, matrix);
     }
     return handle;
+}
+
+// PORT: set up as RenderImageInstance sets itself up, with the engine's white texture for the
+// image. The instance's transform is on the stack and its colour is in s_currentAssetColour, of
+// which only the opacity is taken: a rectangle keeps its own colour under a tinted label.
+static void port_RenderRects(const TLInstance* instance)
+{
+    for (int slot = 0; slot < kPortRectSlots; slot++)
+    {
+        if (s_portRects[slot].owner != instance)
+            continue;
+
+        nlMatrix4 matTM;
+        FERender::m_pMatrixStack->GetTop(matTM);
+        nlMultMatrices(matTM, matTM, FERender::m_pRenderScene->m_matView);
+        const uintptr_t matrixHandle = glAllocSetMatrix(matTM);
+
+        glSetDefaultState(false);
+        glSetRasterState(GLS_Culling, 0);
+        glSetRasterState(GLS_AlphaBlend, 1);
+        glSetRasterState(GLS_AlphaTest, 1);
+        glSetRasterState(GLS_AlphaTestRef, 0);
+        glSetTextureState(GLTS_DiffuseWrap, 3);
+        glSetCurrentRasterState(glHandleizeRasterState());
+        glSetCurrentTextureState(glHandleizeTextureState());
+        glSetCurrentTexture(portWhiteTex, GLTT_Diffuse);
+
+        static int stripmap[4] = { 3, 0, 2, 1 };
+        static int quadmap[4] = { 0, 1, 2, 3 };
+        eGLStream streams[] = { GLStream_Position, GLStream_Colour, GLStream_Diffuse };
+
+        const unsigned long texconfig = gl_GetCurrentStateBundle()->texconfig;
+        const unsigned long program = glSetCurrentProgram(drawQuadProgram);
+        const uintptr_t matrix = glSetCurrentMatrix(matrixHandle);
+        const bool quads = glHasQuads();
+
+        for (int r = 0; r < s_portRects[slot].count; r++)
+        {
+            const PortFERect& rect = s_portRects[slot].rects[r];
+            nlColour colour = rect.colour;
+            colour.c[3] = (unsigned char)((float)colour.c[3] * s_currentAssetColour.c[3]);
+            if (colour.c[3] == 0 || rect.x0 == rect.x1 || rect.y0 == rect.y1)
+                continue;
+
+            const float x[4] = { rect.x0, rect.x0, rect.x1, rect.x1 };
+            const float y[4] = { rect.y1, rect.y0, rect.y0, rect.y1 };
+            nlVector2 uv;
+            uv.e[0] = 0.5f;
+            uv.e[1] = 0.5f;
+
+            GLMeshWriter meshWriter;
+            if (!meshWriter.Begin(4, quads ? GLP_QuadList : GLP_TriStrip, texconfig + 2, streams, false))
+                break;
+            for (int i = 0; i < 4; i++)
+            {
+                const int index = quads ? quadmap[i] : stripmap[i];
+                meshWriter.Colour(colour);
+                if (texconfig)
+                    meshWriter.Texcoord(uv);
+                meshWriter.Position(x[index], y[index], 0.0f);
+            }
+            if (!meshWriter.End())
+                break;
+            glViewAttachModel(FERender::m_pRenderScene->GetRenderView(), 0, meshWriter.GetModel());
+        }
+
+        glSetCurrentProgram(program);
+        glSetCurrentMatrix(matrix);
+        return;
+    }
 }
 
 /**

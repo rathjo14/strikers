@@ -3,6 +3,7 @@
 #include "port/overlay.h"
 #include "port/lockstep.h"
 #include "port/online_game.h"
+#include "port/match_report.h"
 #include <stdlib.h>
 #include "NL/nlString.h"
 #include "NL/nlDebug.h"
@@ -2402,6 +2403,22 @@ void GameInfoManager::OnPreGameState()
         mCurGameGameplayOptions.PowerUps = true;
         mCurGameGameplayOptions.Shoot2Score = true;
         mCurGameGameplayOptions.BowserAttackEnabled = true;
+
+        // PORT: a scripted test match can ask for its own rules (STRIKERS_DEMO_*, include/port/match_report.h).
+        if (configOverrides)
+        {
+            int nSkill = (int)mCurGameGameplayOptions.SkillLevel;
+            int nSeconds = mCurGameGameplayOptions.GameTime;
+            int nItems = mCurGameGameplayOptions.PowerUps;
+            int nSuperStrikes = mCurGameGameplayOptions.Shoot2Score;
+            int nBowser = mCurGameGameplayOptions.BowserAttackEnabled;
+            PortMatchDemoRules(&nSkill, &nSeconds, &nItems, &nSuperStrikes, &nBowser);
+            mCurGameGameplayOptions.SkillLevel = (GameplaySettings::eSkillLevel)nSkill;
+            mCurGameGameplayOptions.GameTime = nSeconds;
+            mCurGameGameplayOptions.PowerUps = nItems != 0;
+            mCurGameGameplayOptions.Shoot2Score = nSuperStrikes != 0;
+            mCurGameGameplayOptions.BowserAttackEnabled = nBowser != 0;
+        }
     }
     else if (mIsInStrikers101Mode)
     {

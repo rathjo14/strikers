@@ -4,6 +4,7 @@
 #include "NL/gl/glState.h"
 #include "NL/gl/glPlat.h"
 #include "port/aspect.h"
+#include "port/match_report.h"
 #include "NL/gl/glConstant.h"
 #include "NL/gl/glFont.h"
 #include "NL/gl/glDraw2.h"
@@ -261,7 +262,10 @@ void glplatSendFrame()
 {
     glxSwapPre(true);
     glx_SendFrame(true);
-    glx_SendViews();
+    // Keep both swap calls (the retrace drives the lab clock), frame allocation and
+    // the view reset in glSendFrame. Only the final submission of the views is optional.
+    if (!PortMatchSkipDraw())
+        glx_SendViews();
     glxSwapPost(true);
     glplatFrameAllocNextFrame();
     glx_NumVirtMisses = 0U;

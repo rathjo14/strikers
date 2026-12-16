@@ -92,6 +92,7 @@ float DownfieldFrom(cPlayer* pDownfieldPlayer, cPlayer* pFromPlayer);
 float UpfieldFrom(cPlayer* pUpfieldPlayer, cPlayer* pFromPlayer);
 float Facing(cPlayer* pCandidateFielder, cPlayer* pTargetFielder);
 float PositionIsAtIdealDistanceForShooting(const nlVector3& vPosition, const nlVector3& vOffNetPosition);
+float PortIdealShootingDistance(const cPlayer* pShooter, const nlVector3& vPosition, const nlVector3& vOffNetPosition); // PORT: character roles
 float AtIdealDistanceForTackling(cPlayer* pFielder1, cPlayer* pFielder2);
 float StuckOnSidelines(cFielder* pFielder);
 float FacingSideline(cFielder* pFielder);
@@ -147,6 +148,7 @@ float Deker(cFielder* fielder);
 float Passer(cFielder* fielder);
 float Shooter(cFielder* fielder);
 float Aggressive(cFielder* fielder);
+float PortSlider(cFielder* fielder); // PORT: character roles
 float InPassingLane(cFielder* pFielder);
 float UserControlled(cFielder* fielder);
 float StrategicBallOwner(cFielder* pFielder);

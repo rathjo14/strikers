@@ -1,4 +1,5 @@
 #include "Game/Player.h"
+#include "port/match_report.h"
 #include "Game/Character.h"
 #include "Game/Ball.h"
 #include "Game/AnimInventory.h"
@@ -1301,6 +1302,7 @@ void cPlayer::DoRegularPassing(cPlayer* pTeammate, bool bVolleyPass, bool bAllow
         }
     }
     g_pBall->ShootRelease(velocity, spinType);
+    PortMatchReportPass(this, pPassTarget, bHighArc, bVolleyPass); // PORT: the game's own pass event leaves lobs out
     m_pPhysicsCharacter->m_CanCollideWithBall = 0;
     m_tNoPickupTimer.SetSeconds(0.5f);
     if (pPassTarget->CanReceivePass())

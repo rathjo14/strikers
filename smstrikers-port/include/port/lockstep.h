@@ -75,6 +75,15 @@ unsigned int* PortRngStream(void);
 // RNG: the cosmetic stream, for code that pins it.
 unsigned int* PortRngCosmeticSeed(void);
 
+// RNG: inside a PortRngCosmetic or a PortRngSound. Off line too, a draw made there takes the
+// cosmetic stream and leaves the match's own alone, so that a seed plays the same match with the
+// sound on as with it off: whether a sound draws at all depends on audio running and on voices
+// still sounding.
+int PortRngPinned(void);
+
+// RNG: +1 on entering such a scope, -1 on leaving it.
+void PortRngPin(int by);
+
 // RNG: what the simulation takes from the match settings instead of this machine's.
 typedef struct PortSimMatchSettings
 {
@@ -168,10 +177,37 @@ void PortSimOnlineEndCheck(void);
 class PortRngCosmetic
 {
   public:
-    PortRngCosmetic() : mScope(PortRngSetScope(PORT_RNG_COSMETIC)) {}
-    ~PortRngCosmetic() { PortRngSetScope(mScope); }
+    PortRngCosmetic() : mScope(PortRngSetScope(PORT_RNG_COSMETIC)) { PortRngPin(1); }
+    ~PortRngCosmetic() { PortRngPin(-1); PortRngSetScope(mScope); }
 
   private:
+    int mScope;
+};
+
+// RNG: a sound's own pick that nothing pinned before. Off line it takes the cosmetic stream, as
+// above; in lockstep it draws as it always did, so two machines still agree.
+class PortRngSound
+{
+  public:
+    PortRngSound() : mOn(!g_simLockstep), mScope(0)
+    {
+        if (mOn)
+        {
+            mScope = PortRngSetScope(PORT_RNG_COSMETIC);
+            PortRngPin(1);
+        }
+    }
+    ~PortRngSound()
+    {
+        if (mOn)
+        {
+            PortRngPin(-1);
+            PortRngSetScope(mScope);
+        }
+    }
+
+  private:
+    bool mOn;
     int mScope;
 };
 

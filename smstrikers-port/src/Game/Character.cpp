@@ -1356,6 +1356,7 @@ cCharacter::cCharacter(eCharacterClass cc, const int* nModelID, cSHierarchy* pHi
     m_MinDirt = 0.0f;
     m_pBlurHandler = NULL;
     m_pBlinker = NULL;
+    m_fPortAnimMoveScale = 1.0f; // PORT
 
     if (pPhysicsData != NULL)
     {
@@ -1783,6 +1784,7 @@ void cCharacter::InitMovementFromAnim(short fDirectionSeekSpeed, const nlVector3
     m_fAnimAdjustBeginTime = m_pCurrentAnimController->m_fTime;
     m_fAnimAdjustEndTime = fAdjustEndTime;
     m_bFromAnimBlended = bBlended;
+    m_fPortAnimMoveScale = 1.0f; // PORT
 }
 
 /**
@@ -2386,6 +2388,9 @@ void cCharacter::UpdateMovementState(float fDeltaT)
 
         nlVector3 v3RootTrans;
         pSourceNode->GetRootTrans(&v3RootTrans, m_aPrevFacingDirection);
+        // PORT: a knock-down from a stronger or weaker player; 1 otherwise.
+        v3RootTrans.x *= m_fPortAnimMoveScale;
+        v3RootTrans.y *= m_fPortAnimMoveScale;
         nlVec3Add(v3RootTrans, v3RootTrans, v3ConsumedMove);
         m_v3Velocity.x = v3RootTrans.x / fDeltaT;
         m_v3Velocity.y = v3RootTrans.y / fDeltaT;

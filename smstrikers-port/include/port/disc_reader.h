@@ -10,6 +10,10 @@ extern "C" {
 // Runs jobs in order on one reader thread. Blocks if the queue is full.
 void PortDiscQueue(void (*work)(void*), void* ctx);
 
+// Around one read of the disc image, so that reads from two threads cannot share its file position.
+void PortDiscReadLock(void);
+void PortDiscReadUnlock(void);
+
 // Starts a separate worker. PortDiscJoin waits for completion and deletes the thread object.
 void* PortDiscSpawn(void (*work)(void*), void* ctx);
 void PortDiscJoin(void* thread);

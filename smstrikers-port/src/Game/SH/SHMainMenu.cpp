@@ -14,6 +14,7 @@
 #include "port/fe_clone.h"
 #include "port/input.h"
 #include "port/overlay.h"
+#include "port/match_link.h"
 #include "NL/gl/glStruct.h"
 #include "NL/nlLocalization.h"
 #include "NL/nlPrint.h"
@@ -633,6 +634,7 @@ void SHMainMenu::CloseItem(TLComponentInstance* compinstance)
  */
 void SHMainMenu::Update(float fDeltaT)
 {
+    PortLabMenuFrame();
     BaseSceneHandler::Update(fDeltaT);
     mButtons.CentreButtons();
 

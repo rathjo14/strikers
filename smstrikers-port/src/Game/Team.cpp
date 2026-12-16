@@ -1,4 +1,5 @@
 #include "Game/Team.h"
+#include "port/character_roles.h"
 #include "port/rollback.h"
 
 #include "Game/AI/Fielder.h"
@@ -660,6 +661,10 @@ void cTeam::ResetCharacters()
                 pFielder->m_pTweaks->fPassGroundSpeedMax = pCaptain->m_pTweaks->fPassGroundSpeedMax;
                 pFielder->m_pTweaks->fPassVolleySpeedMin = pCaptain->m_pTweaks->fPassVolleySpeedMin;
                 pFielder->m_pTweaks->fPassVolleySpeedMax = pCaptain->m_pTweaks->fPassVolleySpeedMax;
+
+                // PORT: with character roles a sidekick keeps its own shooting, passing and ratings
+                // rather than its captain's.
+                PortCharacterRoleKickoff((FielderTweaks*)pFielder->m_pTweaks, pFielder->m_eCharacterClass, pCaptain->m_eCharacterClass);
             }
         }
     }

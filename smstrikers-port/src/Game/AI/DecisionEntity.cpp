@@ -3,6 +3,9 @@
 #include "Game/AI/ScriptAction.h"
 #include "Game/AI/Scripts/RootScript.h"
 #include "Game/AI/Scripts/ScriptDefines.h"
+#include "Game/AI/Scripts/ScriptQuestions.h"
+#include "Game/AI/Fielder.h"
+#include "port/character_roles.h"
 
 extern cFielder* g_pScriptCurrentFielder;
 extern cDecisionEntity g_pDecisionEntities[44]; // defined in Game/AI/Scripts/RootScript.cpp
@@ -135,8 +138,46 @@ sPlayParams& cDecisionEntity::GetLastPlayParams()
 /**
  * Offset/Address/Size: 0x9D4 | 0x80018930 | size: 0x3E0
  */
+// PORT: character roles: the fielder whose script is running leans to the moves its character is
+// good at, and to a pass that would be a perfect one.
+static float PortLean(int eDesireType, float fConfidence, const FuzzyVariant& param1)
+{
+    cFielder* pFielder = g_pScriptCurrentFielder;
+    if (pFielder == NULL || fConfidence <= 0.0f)
+        return fConfidence;
+
+    const int nClass = pFielder->m_eCharacterClass;
+    switch (eDesireType)
+    {
+    case FIELDERDESIRE_DEKE:
+    case FIELDERDESIRE_SLIDE_ATTACK: // a slide is Skill's from the fifth version, a body check Strength's
+        return PortCharacterChoiceConfidence(fConfidence, nClass, PORT_STAT_SKILL);
+    case FIELDERDESIRE_HIT:
+        return PortCharacterChoiceConfidence(fConfidence, nClass, PORT_STAT_STRENGTH);
+    case FIELDERDESIRE_SHOOT:
+    case FIELDERDESIRE_WINDUP_SHOT:
+        return PortCharacterChoiceConfidence(fConfidence, nClass, PORT_STAT_SHOOTING);
+    case FIELDERDESIRE_PASS:
+    case FIELDERDESIRE_WINDUP_PASS:
+    {
+        fConfidence = PortCharacterChoiceConfidence(fConfidence, nClass, PORT_STAT_PASSING);
+        cPlayer* pTarget = (param1.mType == FT_PLAYER) ? param1.mData.pPlayer : NULL;
+        if (pFielder->m_pBall != NULL && pTarget != NULL && pTarget != pFielder && pTarget->m_eClassType == FIELDER
+            && pFielder->DoCalcCanDoPerfectPass((cFielder*)pTarget, pTarget->m_v3Position))
+        {
+            fConfidence = PortCharacterPerfectPassChoice(fConfidence, nClass);
+        }
+        return fConfidence;
+    }
+    default:
+        return fConfidence;
+    }
+}
+
 ScriptAction* cDecisionEntity::QueueActionSetDesire(int eDesireType, float fConfidence, float fDuration, FuzzyVariant param1, FuzzyVariant param2)
 {
+    fConfidence = PortLean(eDesireType, fConfidence, param1); // PORT
+
     ScriptAction* pNewAction = FindDesireAction(eDesireType, param1, param2);
 
     if (pNewAction != NULL)
