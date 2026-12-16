@@ -36,6 +36,9 @@ MACH_O = [
     ("_getenv",             False, "libc, and stubbing it would shadow the real one"),
     ("__ZN14cFuzzyDebugger4stepEv",     True,  "Itanium: a debug class we owe"),
     ("__ZNSt3__16vectorIiE9push_backERKi", False, "Itanium: libc++"),
+    ("__ZThn16_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", False, "libc++ non-virtual thunk"),
+    ("__ZTv0_n24_NSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", False, "libc++ virtual thunk"),
+    ("__ZThn72_N13StatsGatherer7GetNameEv", True, "game thunk"),
     ("__ZNKSt3__14pathE",   False, "Itanium: const member of a libc++ type, "
                                    "the case that shadowed __root_directory"),
     ("__ZNSt10__cxxabiv117__class_type_infoE", False, "Itanium: libc++abi"),
