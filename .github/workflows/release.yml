@@ -92,11 +92,9 @@ jobs:
       # Qt 6.8 links AGL, which is absent from the macOS 26 SDK.
       - name: Package the standalone game on Mac
         if: runner.os == 'macOS'
-        run: echo "SETTINGS=0" >> "$GITHUB_ENV"
-
-      - name: Target Big Sur on Intel
-        if: matrix.name == 'macos-x86_64'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+        run: |
+          echo "SETTINGS=0" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
 
       - name: Configure
         if: runner.os != 'Linux'
