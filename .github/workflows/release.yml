@@ -161,8 +161,8 @@ jobs:
           PLATFORM: ${{ matrix.name }}
         run: |
           binary="dist/strikers-$PLATFORM/strikers"
-          lipo -verify_arch "${PLATFORM#macos-}" "$binary"
-          vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          lipo "$binary" -verify_arch "${PLATFORM#macos-}"
+          xcrun vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: AppImage (Linux)
         id: appimage
