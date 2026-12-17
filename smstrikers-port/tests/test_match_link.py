@@ -57,8 +57,12 @@ class LinkTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.ipc = self.root / "ipc"
         self.ipc.mkdir()
-        if sys.platform != "win32":
-            self.enterContext(mock.patch.object(m, "protect", lambda b, decrypt=False: b[::-1]))
+        if sys.platform == "darwin":
+            self.enterContext(mock.patch.object(m, "mac_key", return_value=bytes(range(32))))
+        elif sys.platform != "win32":
+            import base64
+            self.enterContext(mock.patch.object(m, "protect",
+                lambda b, decrypt=False: base64.b64decode(b) if decrypt else base64.b64encode(b)))
         self.api = self.enterContext(mock.patch.object(m, "call"))
         self.app = m.Companion(self.root, self.ipc)
 
