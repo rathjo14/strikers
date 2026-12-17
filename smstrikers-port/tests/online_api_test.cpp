@@ -245,6 +245,8 @@ void TestSettings()
     next = s->settings;
     next.delayTicks = 0;
     CHECK(s->settings.gameTime == 180 && s->settings.skill == 2 && s->settings.bowser == 1);
+    CHECK(s->settings.pauseAllowed == 1);
+    next.pauseAllowed = 0; // Explicit host opt-out survives saving and hosting.
     next.gameTime = 299;
     next.skill = 9;
     next.powerupMask = ONLINE_POWERUP_BANANAS;

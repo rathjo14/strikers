@@ -47,6 +47,7 @@ int main()
     OnlineMatchDesc d;
     PortOnlineDescDefault(&d);
     check(PortOnlineDescCheck(&d) == NULL, "default is valid");
+    check(d.pauseAllowed == 1, "Start pauses both sides by default");
 
     check(
         rejects([](OnlineMatchDesc* x) { x->protocol = ONLINE_PROTOCOL_VERSION + 1; }, "protocol"),

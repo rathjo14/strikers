@@ -946,6 +946,13 @@ int main(int argc, char* argv[])
 #if defined(PORT_USE_AURORA)
     PortShaderStageBegin();   // PORT: logs the pipeline queue the boot memory card screen waits for
 
+#if !defined(__SWITCH__)
+    // A cold cache otherwise drops whole player draws while compiling their shaders.
+    // Leave menu warmup asynchronous and allow opting out on slow drivers.
+    const bool waitForMatchShaders = PortEnvU32("STRIKERS_WAIT_MATCH_SHADERS", 1) != 0;
+    bool waitingForShaders = false;
+#endif
+
     while (s_portRunning && !(PortQuitRequested() && PortReadyToQuit()))
     {
         // PORT: the deferred limiter sleep goes before the event pump so the frame reads input after it.
@@ -989,6 +996,14 @@ int main(int argc, char* argv[])
         // PORT: the online session hears the local pads and moves the room and match on.
         PortOnlineGameFrame();
 
+#if !defined(__SWITCH__)
+        const bool needShaders = waitForMatchShaders && g_pGame != NULL;
+        if (needShaders != waitingForShaders)
+        {
+            AuroraSetDrawsBlocking(needShaders);
+            waitingForShaders = needShaders;
+        }
+#endif
         nlTaskManager::RunAllTasks();
         UpdateProfile();
         PortBenchAfterTasks();

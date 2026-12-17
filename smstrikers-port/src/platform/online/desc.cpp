@@ -84,6 +84,7 @@ extern "C" void PortOnlineDescDefault(OnlineMatchDesc* desc)
     desc->protocol = ONLINE_PROTOCOL_VERSION;
     desc->roleRevision = ONLINE_ROLE_REVISION;
     desc->gameTime = 180;
+    desc->pauseAllowed = 1; // Start pauses all peers. Hosts can still opt out.
     desc->team[0] = 3;       // TEAM_MARIO
     desc->team[1] = 2;       // TEAM_LUIGI
     desc->sidekick[0] = 0;   // SK_TOAD

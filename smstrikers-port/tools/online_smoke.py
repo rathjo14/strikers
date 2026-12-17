@@ -37,6 +37,8 @@ def start(args, folder, index, port):
                     ONLINE_AUTOTEST=address + str(port), ONLINE_PUBLIC=0, ONLINE_PORT=port,
                     ONLINE_WANDER=args.seed + index, ONLINE_STATS=1,
                     ONLINE_REMATCHES=int(args.case == "rematch"))
+    if args.case == "pause":
+        settings["ONLINE_WANDER_START"] = 1
     if args.record:
         # Isolated fake roster only. No companion, account or network upload.
         settings["LAB_DIR"] = folder.as_posix()
@@ -64,6 +66,25 @@ def verify(logs, case):
     for log in logs:
         require("first tick" in log and "pads=0,1,-1,-1" in log, "Missing kickoff or slots")
         require("desync" not in log.lower(), "Possible desync. Check logs")
+    if case == "pause":
+        # Rollback can log predicted Start presses more than once. Only the
+        # freezes that both peers released are committed pauses.
+        resumes = [re.findall(r"pause resumes t=(\d+)", log) for log in logs]
+        require(resumes[0] == resumes[1] and len(set(resumes[0])) == 6 and len(resumes[0]) == 6,
+                "Expected three synchronized pauses per side")
+        for index, log in enumerate(logs):
+            freezes = {tick: slot for slot, tick in re.findall(r"slot (\d+) pauses, freeze t=(\d+)", log)}
+            slots = [freezes.get(tick) for tick in resumes[index]]
+            require(slots.count("0") == slots.count("1") == 3, "Missing matching freeze ticks")
+            require(f"continuing from the pause slot {index} opened (menu open 1)" in log,
+                    "Local Start did not open the pause menu")
+        print("PASS synchronized pause and resume ticks", resumes[0])
+        for log in logs:
+            after = log.rsplit("pause resumes t=", 1)[1]
+            clocks = re.findall(r"clock=([\d.]+)", after)
+            require(len(clocks) >= 2 and float(clocks[-1]) > float(clocks[0]),
+                    "Match clock did not advance after resuming")
+        return
     seeds = [re.findall(r"waiting to load, seed (\w+)", log) for log in logs]
     count = 2 if case == "rematch" else 1
     require(seeds[0] == seeds[1] and len(seeds[0]) == count, "Match seeds disagree or missing")
@@ -134,6 +155,10 @@ def run(args):
                 require(all("first tick" not in log for log in logs), "Incompatible match started")
                 if "That room speaks online protocol" in logs[1]:
                     break
+            elif args.case == "pause" and not args.record:
+                # This checks the pause protocol. Avoid waiting for sudden death.
+                if all(log.count("pause resumes t=") >= 6 for log in logs):
+                    finish = finish or time.monotonic() + 5
             elif args.case.endswith("-leaves"):
                 if any("leaving the match" in log for log in logs):
                     finish = finish or time.monotonic() + 7
@@ -177,7 +202,7 @@ if __name__ == "__main__":
     cli.add_argument("--exe", type=Path, default=os.getenv("STRIKERS_EXE", "build/strikers.exe"))
     cli.add_argument("--data", type=Path, default=os.getenv("STRIKERS_DATA", "game.iso"))
     cli.add_argument("--output", type=Path, help="Existing parent for temporary test folders")
-    cli.add_argument("--case", choices=("match","rematch","guest-leaves","host-leaves"), default="rematch")
+    cli.add_argument("--case", choices=("match","rematch","pause","guest-leaves","host-leaves"), default="rematch")
     cli.add_argument("--record", action="store_true", help="Create local test recordings with a disposable roster")
     cli.add_argument("--netsim", help="One-way delay in ms,jitter in ms,loss percent (e.g. 15,3,0.5)")
     cli.add_argument("--timeout", type=int, default=420)

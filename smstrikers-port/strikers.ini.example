@@ -48,6 +48,9 @@
 # Shaders compiled at once, 0 to 16. 0 picks a count from the CPU cores. Set 1 if the graphics driver
 # has problems at startup.
 # shader_jobs = 0
+# Wait for new match shaders before drawing players. Set 0 to trade missing
+# objects on first use for fewer compilation stalls.
+# wait_match_shaders = 1
 
 # 1 lets the game run on a software renderer when there is no usable graphics card.
 # allow_cpu_adapter = 1
@@ -254,7 +257,8 @@
 # online_items = 255
 # online_super_strikes = 1
 # online_bowser = 1
-# online_pausing = 0
+# Start pauses everyone up to three times per side. Set 0 for a local menu instead.
+# online_pausing = 1
 
 # 1 asks your router over UPnP, from launch, to forward online_port, and finds a hosted room's
 # internet address by asking a public STUN server (Cloudflare's, then Google's) what address it
