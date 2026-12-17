@@ -597,7 +597,7 @@ if(APPLE)
     enable_language(OBJC)
     add_library(strikers_mtl_stub OBJECT
         src/platform/macos/mtl_stub.m
-        src/platform/macos/iokit_compat.c)
+        src/platform/macos/iokit_compat.m)
     target_sources(strikers PRIVATE $<TARGET_OBJECTS:strikers_mtl_stub>)
 endif()
 
