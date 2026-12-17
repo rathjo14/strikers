@@ -1,0 +1,188 @@
+"""Run two copies of the desktop game on one PC using the built-in online autotest."""
+import argparse
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import tempfile
+import time
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def send(folder, command):
+    with (folder / "input").open("a", encoding="ascii") as stream:
+        stream.write(command + "\n")
+
+
+def read(folder):
+    try:
+        return (folder / "log").read_text(errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
+def start(args, folder, index, port):
+    folder.mkdir()
+    (folder / "input").touch()
+    address = "join:127.0.0.1:" if index else "host:"
+    settings = dict(DATA=args.data.resolve().as_posix(), USER_DIR=folder.as_posix(),
+                    CONTROL=(folder / "input").as_posix(), LOG=(folder / "log").as_posix(),
+                    AUDIO=0, NO_MOVIES=1, DISCORD=0, KEYBOARD=0, NO_MESSAGEBOX=1,
+                    LOG_SCENES=1, BACKEND="null", FPS_LIMIT=0, FIXED_DT=16.6833,
+                    ONLINE_AUTOTEST=address + str(port), ONLINE_PUBLIC=0, ONLINE_PORT=port,
+                    ONLINE_WANDER=args.seed + index, ONLINE_STATS=1,
+                    ONLINE_REMATCHES=int(args.case == "rematch"))
+    if args.record:
+        # Isolated fake roster only. No companion, account or network upload.
+        settings["LAB_DIR"] = folder.as_posix()
+        (folder / "state.txt").write_text("rtest\nTest\nPlayer\nGuest\nGuest\nGuest\n0 0\n")
+    if args.netsim:
+        settings["ONLINE_NETSIM"] = args.netsim
+    if args.check_roles:
+        # Deliberately disagree offline. Both online copies must use all V6 rules.
+        settings.update(CHARACTER_ROLES=index, ROLE_RULES=31 * index, LOG_ROLES=1)
+    if args.case == folder.name + "-leaves":
+        settings["ONLINE_LEAVE_AT"] = 400
+    env = {k:v for k,v in os.environ.items() if not k.startswith("STRIKERS_")}
+    env.update({"STRIKERS_" + k:str(v) for k,v in settings.items()})
+    env["SDL_VIDEODRIVER"] = "dummy"
+    exe = (args.incompatible_guest if index and args.incompatible_guest else args.exe).resolve()
+    with (folder / "out").open("wb") as out:
+        return subprocess.Popen([str(exe)], cwd=exe.parent,
+                                env=env, stdout=out, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def verify(logs, case):
+    host, guest = logs
+    require("host started" in host and "guest ready" in guest, "Room did not start")
+    for log in logs:
+        require("first tick" in log and "pads=0,1,-1,-1" in log, "Missing kickoff or slots")
+        require("desync" not in log.lower(), "Possible desync. Check logs")
+    seeds = [re.findall(r"waiting to load, seed (\w+)", log) for log in logs]
+    count = 2 if case == "rematch" else 1
+    require(seeds[0] == seeds[1] and len(seeds[0]) == count, "Match seeds disagree or missing")
+    if case.endswith("-leaves"):
+        left = int(case == "guest-leaves")
+        leaver, survivor = logs[left], logs[1-left]
+        require("leaving the match at tick" in leaver and "match 0: left" in leaver,
+                "Leaver did not return to the menu")
+        require(f"machine {left} dropped" in survivor and "go to the CPU" in survivor,
+                "No CPU handoff")
+        pads = "0,-1,-1,-1" if left else "-1,1,-1,-1"
+        clocks = re.findall(r"clock=([\d.]+).*pads=" + pads, survivor)
+        require(len(clocks) >= 2 and float(clocks[-1]) > float(clocks[0]),
+                "No evidence of continued play after handoff")
+        print("PASS", case, "remaining slot", 1-left, "clock", clocks[0], "to", clocks[-1])
+        return
+    if count == 2:
+        require(all("voted rematch" in log for log in logs), "Missing rematch votes")
+    ends = [re.findall(r"last tick t=(\d+), hash (\w+)", log) for log in logs]
+    require(ends[0] == ends[1] and len(ends[0]) == count, "Final ticks or hashes disagree or missing")
+    scores = [re.search(r"score=(\d+-\d+)", log.rsplit("last tick t=", 1)[1]) for log in logs]
+    require(all(scores) and scores[0][1] == scores[1][1], "Final score missing or different")
+    print("PASS", case, "final ticks and hashes", ends[0], "last score", scores[0][1])
+
+
+def verify_recordings(jobs, case):
+    from match_link import result
+    files = [sorted((folder/"match-history").glob("*.txt")) for folder in jobs]
+    expected = 0 if case.endswith("-leaves") else (2 if case == "rematch" else 1)
+    require(all(len(paths) == expected for paths in files), "Missing or unexpected completed recordings")
+    seen = set()
+    for host, guest in zip(*files):
+        lines = [p.read_text().splitlines()[1:] for p in (host, guest)]
+        require(lines[0] == lines[1], "Peer recording data differs")
+        require(any(" k=goal " in line for line in lines[0]), "Missing goal event")
+        games = [result(p, {"rtest":{"1":"1"*64}}) for p in (host, guest)]
+        first, second = (game["online"] for game in games)
+        require(first["match"] not in seen and first["match"] == second["match"], "Incorrect shared ID")
+        seen.add(first["match"])
+        require(first["finish"] == second["finish"], "Final hashes disagree")
+        require([first["slots"],second["slots"]] == [[0],[1]], "Local P1 mapped to wrong online slot")
+        require(all(game["detail"][2] for game in games), "Missing replay")
+    print("PASS", expected, "matched online recordings per peer")
+
+
+def run(args):
+    require(args.exe.is_file() and args.data.is_file(), "Check --exe and --data")
+    root = Path(tempfile.mkdtemp(prefix="online-", dir=args.output)).resolve()
+    print("Test logs:", root, flush=True)
+    port = random.randrange(30000, 46000)
+    jobs = {}
+    try:
+        for i, name in enumerate(("host", "guest")):
+            jobs[root/name] = start(args, root/name, i, port)
+            time.sleep(.4)
+        deadline = time.monotonic() + args.timeout
+        target = 2 if args.case == "rematch" else 1
+        finish = None
+        while time.monotonic() < deadline:
+            logs = [read(folder) for folder in jobs]
+            for (folder, proc), log in zip(jobs.items(), logs):
+                require(proc.poll() is None, folder.name + " exited early")
+                if "enter scene 3\n" not in log:
+                    send(folder, "press START" if "enter scene 2\n" in log else "press A")
+                elif "first tick" in log:
+                    send(folder, "dump")
+            if args.incompatible_guest:
+                require(all("first tick" not in log for log in logs), "Incompatible match started")
+                if "That room speaks online protocol" in logs[1]:
+                    break
+            elif args.case.endswith("-leaves"):
+                if any("leaving the match" in log for log in logs):
+                    finish = finish or time.monotonic() + 7
+            elif all(log.count("last tick t=") >= target for log in logs):
+                finish = finish or time.monotonic() + 1
+            if finish and time.monotonic() >= finish:
+                break
+            time.sleep(.6)
+        else:
+            raise RuntimeError("Test timed out. Check the logs for overtime or stalled play")
+    finally:
+        for folder, proc in jobs.items():
+            if proc.poll() is None:
+                send(folder, "quit")
+        for proc in jobs.values():
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait(timeout=6)
+    require(all(p.returncode == 0 for p in jobs.values()), "Game did not exit cleanly")
+    if args.incompatible_guest:
+        print("PASS incompatible guest rejected before kickoff")
+        return
+    verify([read(folder) for folder in jobs], args.case)
+    if args.record:
+        verify_recordings(jobs, args.case)
+    if args.check_roles:
+        applied = []
+        for folder in jobs:
+            # Rollbacks can repeat a kickoff on only one peer. Compare distinct values.
+            applied.append(set(re.findall(r"\[roles\] (?:role|kick-off) .*", read(folder))))
+        require(applied[0] and applied[0] == applied[1], "Role or kickoff stats missing or unequal")
+        for kind in ("role", "kick-off"):
+            require(any(line.startswith(f"[roles] {kind} ") for line in applied[0]), f"Missing {kind} stats")
+        print("PASS matching online stats despite opposite offline settings")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--exe", type=Path, default=os.getenv("STRIKERS_EXE", "build/strikers.exe"))
+    cli.add_argument("--data", type=Path, default=os.getenv("STRIKERS_DATA", "game.iso"))
+    cli.add_argument("--output", type=Path, help="Existing parent for temporary test folders")
+    cli.add_argument("--case", choices=("match","rematch","guest-leaves","host-leaves"), default="rematch")
+    cli.add_argument("--record", action="store_true", help="Create local test recordings with a disposable roster")
+    cli.add_argument("--netsim", help="One-way delay in ms,jitter in ms,loss percent (e.g. 15,3,0.5)")
+    cli.add_argument("--timeout", type=int, default=420)
+    checks = cli.add_mutually_exclusive_group()
+    checks.add_argument("--check-roles", action="store_true", help="Compare online stats with conflicting offline overrides")
+    checks.add_argument("--incompatible-guest", type=Path, help="Older game executable expected to get a protocol error")
+    cli.add_argument("--seed", type=int, default=514, help="Controller input seed, not the match seed")
+    run(cli.parse_args())

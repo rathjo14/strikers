@@ -1,0 +1,21 @@
+STRIKERS  /  WINDOWS
+
+Extract the entire ZIP. Keep the MatchLab folder beside strikers.exe.
+Supply your own game data through Settings or put your disc image beside the game.
+Start strikers.exe. You can play offline. No Python installation is required.
+
+At the main menu, press F8 for Match Lab. F7 selects a controller.
+Press F9 to scan a five-minute QR code or F10 to sign in on this PC.
+Use an invited Google account and confirm the controller before kickoff.
+On a shared PC, leave Remember unchecked. Press F9 twice on a linked slot to sign out.
+
+Completed games with participating linked controllers share results and replays with
+the linked players. Guests can play without signing in. Disconnected online games
+are skipped. If offline, reopen the game later to retry queued uploads.
+
+If an update appears, press U to open the release on GitHub. Download the Windows
+ZIP and extract to a new folder. Your default user folder stays in AppData.
+Both players should use matching builds. Updates never install automatically.
+
+In strikers.ini, set match_lab = 0 for local-only play, match_history = 0 to disable
+match recording, or check_updates = 0 to skip the GitHub version check.

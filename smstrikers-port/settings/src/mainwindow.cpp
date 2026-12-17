@@ -1106,6 +1106,11 @@ QWidget* MainWindow::buildGameTab()
     }
 
     addSwitch(page, Schema::get(QStringLiteral("unlock_all")));
+    addSwitch(page, Schema::get(QStringLiteral("check_updates")));
+    addSwitch(page, Schema::get(QStringLiteral("match_history")));
+#ifdef _WIN32
+    addSwitch(page, Schema::get(QStringLiteral("match_lab")));
+#endif
     addSwitch(page, Schema::get(QStringLiteral("discord")));
     addSwitch(page, Schema::get(QStringLiteral("online_streamer_mode")));
 

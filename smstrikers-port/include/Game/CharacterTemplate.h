@@ -54,8 +54,7 @@ struct tCharacterTemplateInfo;
 
 s32 GetGoalieIndex(int side);
 s32 GetCharacterIndex(const cCharacter* character);
-// PORT: goalieType is a PORT_GOALIE_* from port/goalie_types.h; 0 is the disc's goalie.
-cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer, int goalieType = 0);
+cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer);
 cPlayer* CreateSidekick(int nPlayerID, int nTeamID, eCharacterClass cc, eCharacterClass captaincc, bool bForViewer);
 cPlayer* CreateCharacter(int nPlayerID, int nTeamID, eCharacterClass cc, bool bForViewer);
 void CharacterLoadingGuts(tCharacterTemplate* pCharacterTemplate, const tCharacterTemplateInfo& charTemplateInfo, eCharacterClass cc, bool bForViewer);

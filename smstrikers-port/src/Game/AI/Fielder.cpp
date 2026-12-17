@@ -1,6 +1,5 @@
 #include "port/region.h"  // PORT: one binary, three discs
 #include "port/rollback.h"
-#include "port/goalie_types.h"
 #include "port/character_roles.h"
 #include "port/tackle_state.h"
 #include "port/match_report.h"
@@ -1528,9 +1527,6 @@ void cFielder::CalcRegularShot(nlVector3& rv3Vel, nlVector3& rv3Target)
             1.0f,
             fShotValue);
     }
-
-    // PORT: the defending goalie's type; 1 for the standard goalie, which leaves the chance as it was.
-    fShotValue *= PortGoalieBeatenScale(pGoalie->m_pTeam->m_nSide);
 
     // PORT: character roles: the shooter's Shooting, and for a first-time shot the Passing of the
     // team-mate it came from. Both 1 with roles off. First-time is as DoRegularShooting has it.

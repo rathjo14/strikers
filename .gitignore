@@ -17,6 +17,8 @@ smstrikers-port/dist/
 .DS_Store
 *.ppm
 *.pyc
+profiles.sqlite3*
+match-history/
 __pycache__/
 
 .vscode/

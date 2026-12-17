@@ -61,6 +61,7 @@ static nlMatrix3 m3Ident = { 1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f };
 
 // PORT: the owner before m_pPrevOwner, for PortSupplierTo.
 static cPlayer* s_pPortOwnerBefore = NULL;
+static const bool s_supplierState = (PortSimState(&s_pPortOwnerBefore, sizeof s_pPortOwnerBefore), true);
 
 cPlayer* cBall::PortSupplierTo(const cPlayer* pShooter) const
 {

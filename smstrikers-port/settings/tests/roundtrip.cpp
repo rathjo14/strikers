@@ -151,7 +151,7 @@ int main(int argc, char** argv)
         QString error;
         ini.load(example, &error);
         ini.set(QStringLiteral("msaa"), QStringLiteral("4"), QStringLiteral("display"));
-        const QString text = QString::fromUtf8(ini.render());
+        const QString text = QString::fromUtf8(ini.render()).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
         check(text.contains(QLatin1String("\nmsaa = 4\n")),
               QStringLiteral("set uncomments the declaration in place"));
         check(text.count(QLatin1String("msaa =")) == 1,
@@ -174,7 +174,7 @@ int main(int argc, char** argv)
         ini.set(QStringLiteral("key_a"), QStringLiteral("Q"), QStringLiteral("input"));
         ini.set(QStringLiteral("vsync"), QStringLiteral("0"), QStringLiteral("display"));
         ini.set(QStringLiteral("brand_new"), QStringLiteral("1"), QStringLiteral("nosuchsection"));
-        const QString text = QString::fromUtf8(ini.render());
+        const QString text = QString::fromUtf8(ini.render()).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
         check(text.contains(QLatin1String("\nkey_a = Q\n")) && text.count(QLatin1String("key_a =")) == 1,
               QStringLiteral("a key the file lists commented out is uncommented in place"),
               text.right(120));

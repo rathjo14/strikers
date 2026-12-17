@@ -25,7 +25,6 @@
 #include "NL/glx/glxTexture.h"
 
 #include "port/character_roles.h"
-#include "port/goalie_types.h"
 
 extern SoundPropAccessor* gpBIRDOSoundPropAccessor;
 extern SoundPropAccessor* gpDAISYSoundPropAccessor;
@@ -332,7 +331,7 @@ cPlayer* CreateCharacter(int nPlayerID, int nTeamID, eCharacterClass cc, bool bF
     }
 
     pTweaks = new (nlMalloc(sizeof(FielderTweaks), 8, false)) FielderTweaks(g_aCharacterTemplateInfo[cc].szTweaksFilename);
-    // PORT: the character's role; nothing online or with character_roles = 0.
+    // PORT: online uses the shared role revision. Only offline play can opt out.
     PortCharacterRoleApply(pTweaks, cc);
 
     cPlayer* pChar;
@@ -460,7 +459,7 @@ cPlayer* CreateSidekick(int nPlayerID, int nTeamID, eCharacterClass cc, eCharact
 /**
  * Offset/Address/Size: 0xE70 | 0x80013158 | size: 0x634
  */
-cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer, int goalieType)
+cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer)
 {
     s32 goalieIdx = gcc - NUM_FIELDER_CLASSES;
     if (!g_GoalieTextureInfo[goalieIdx].bLoaded)
@@ -484,8 +483,6 @@ cPlayer* CreateGoalie(eCharacterClass gcc, bool bForViewer, int goalieType)
     }
 
     GoalieTweaks* pTweaks = new (nlMalloc(sizeof(GoalieTweaks), 8, false)) GoalieTweaks(g_GoalieTemplateInfo.szTweaksFilename);
-    // PORT: before the Goalie exists, as its constructor copies the recover rate out.
-    PortGoalieTypeApply(pTweaks, goalieType);
 
     cPlayer* pChar;
     if (!bForViewer)
@@ -618,10 +615,7 @@ void CreateCharacters()
         g_pTeams[plrindex]->SetPlayer((cPlayer*)g_pCharacters[idx], 0);
         ((cPlayer*)g_pCharacters[idx])->m_pTeam = g_pTeams[plrindex];
 
-        // PORT: the team's goalie type; the standard one online.
-        const int goalieType = PortGoalieTypeChosen(plrindex);
-        PortGoalieTypeSetActive(plrindex, goalieType);
-        g_pCharacters[plrindex + 8] = CreateGoalie(goalie[plrindex], false, goalieType);
+        g_pCharacters[plrindex + 8] = CreateGoalie(goalie[plrindex], false);
         g_pCharacters[plrindex + 8]->SetPosition(goaliepos[plrindex]);
 
         g_pTeams[plrindex]->SetGoalie((Goalie*)g_pCharacters[plrindex + 8]);

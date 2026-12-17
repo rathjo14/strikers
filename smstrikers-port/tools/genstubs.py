@@ -63,6 +63,7 @@ SDK = re.compile(
 # C++-mangled, but belonging to the host's standard library rather than to us.
 HOST_CXX = re.compile(
     r"^__?Z(?:"
+    r"(?:T(?:hn?\d+_|vn?\d+_n?\d+_))?"  # non-virtual or virtual adjustment thunk
     r"[A-Za-z]{0,6}S(?:t\d*|[abdios])"   # _ZSt, _ZNSt, _ZNKSt3__1..., _ZNSolsEi
     r"|[A-Za-z]*N?10__cxxabiv"      # __cxxabiv1 vtables and helpers
     r"|nw|na|dl|da"                 # operator new/delete

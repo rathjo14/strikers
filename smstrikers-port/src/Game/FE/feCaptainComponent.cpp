@@ -7,49 +7,10 @@
 #include "port/online_game.h"
 #include "port/character_roles.h"
 #include "port/fe_clone.h"
-#include "port/goalie_types.h"
-#include "port/online.h"
 
 extern bool g_e3_Build;
 
 static const char* const SLIDE_IN = "in";
-
-// PORT: the goalie type, a line under the sidekick's name and a copy of it. The name component has
-// the two names on its second slide only, so the label exists from the sidekick step on.
-static const char* const GOALIE_LABEL = "GOALIE_TYPE";
-
-static void UpdateGoalieLabel(IChooseCaptain::NameComponent& name, int side)
-{
-    if (name.mComponent == NULL)
-        return;
-    TLSlide* slide = name.mComponent->GetActiveSlide();
-    if (slide == NULL)
-        return;
-
-    TLTextInstance* sidekick = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mSidekickObjName)));
-    TLTextInstance* captain = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(name.mCaptainObjName)));
-    if (sidekick == NULL || captain == NULL)
-        return;
-
-    TLTextInstance* label = FEFinder<TLTextInstance, 3>::Find<TLSlide>(slide, InlineHasher(nlStringLowerHash(GOALIE_LABEL)));
-    if (label == NULL)
-    {
-        label = (TLTextInstance*)PortFEClone(sidekick, GOALIE_LABEL);
-        if (label == NULL)
-            return;
-        PortFEInsertAfter(sidekick, label);
-    }
-
-    // Each frame, as the two names it is placed from can be moving: one more line, the same
-    // distance on as the sidekick's name is from the captain's.
-    const feVector3& from = captain->GetPosition();
-    const feVector3& at = sidekick->GetPosition();
-    PortFESetPosition(label, at.f.x + (at.f.x - from.f.x), at.f.y + (at.f.y - from.f.y), at.f.z);
-    label->m_overloadFlags |= 0x1;
-    label->SetAssetColour(sidekick->GetAssetColour());
-    label->SetString(PortGoalieTypeLabel(PortGoalieTypeChosen(side)));
-    label->m_bVisible = sidekick->m_bVisible && !PortOnlineActive();
-}
 
 // PORT: the stat bars, in the column the two grids leave free down the middle of the screen. Each
 // stat is its name with bars under it either side of the centre line: the home team's grow to the
@@ -138,10 +99,6 @@ void BuildStatPanel(IChooseCaptain& chooser)
 {
     ForgetStatPanel();
 
-    // Online the roles are off and the screen is the session's, so it is left as it was.
-    if (PortOnlineActive())
-        return;
-
     IChooseCaptain::NameComponent& name = chooser.mNameComponents[0];
     if (name.mComponent == NULL || name.mComponent->GetActiveSlide() == NULL)
         return;
@@ -178,7 +135,7 @@ void SetStatRect(PortFERect& rect, float x0, float top, float x1, float bottom, 
 
 void UpdateStatPanel(IChooseCaptain& chooser)
 {
-    const bool show = s_stats.wanted && !PortOnlineActive();
+    const bool show = s_stats.wanted;
     s_stats.wanted = false;
 
     TLTextInstance* owner = s_stats.names[0];
@@ -385,14 +342,7 @@ UpdateResult IChooseCaptain::Update(float dt)
             continue;
         }
 
-        // PORT: X steps the side's goalie type while its sidekick is being chosen.
-        if (!PortOnlineActive() && mComponentState[side].mCurrentPhase == PHASE_CHOOSING_SIDEKICK
-            && g_pFEInput->JustPressed(inputpad, 0x400, false, NULL))
-        {
-            PortGoalieTypeCycle(side);
-            FEAudio::PlayAnimAudioEvent(side == 0 ? "sfx_character_select_left" : "sfx_character_select_right", false);
-        }
-        else if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
+        if (g_pFEInput->JustPressed(inputpad, 0x200, false, NULL))
         {
             goback = 0;
 
@@ -558,8 +508,6 @@ void IChooseCaptain::UpdateAsyncImages()
     bool canswapcaptains;
 
     // PORT: here because this runs on both halves of the screen, captains and sides.
-    UpdateGoalieLabel(mNameComponents[0], 0);
-    UpdateGoalieLabel(mNameComponents[1], 1);
     UpdateStatPanel(*this);
 
     for (j = 0; j < 3; j++)

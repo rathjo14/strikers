@@ -11,14 +11,20 @@ static void (*queued_work)(void*);
 static void* queued_ctx;
 static long read_result;
 static int in_memory;
+static int fixed_timestep;
+static int read_locked;
 static int callback_result;
 static int callback_count;
 
 void OSReport(const char* fmt, ...) { (void)fmt; }
+int PortFixedTimestep(void) { return fixed_timestep; }
+void PortDiscReadLock(void) { assert(!read_locked); read_locked = 1; }
+void PortDiscReadUnlock(void) { assert(read_locked); read_locked = 0; }
 void PortDiscQueue(void (*work)(void*), void* ctx) { queued_work = work; queued_ctx = ctx; }
 long port_disc_read(PortDisc* disc, void* dst, size_t len, unsigned long long offset)
 {
     (void)disc; (void)len; (void)offset;
+    assert(read_locked);
     if (read_result > 0) memset(dst, 0x5a, (size_t)read_result);
     return read_result;
 }
@@ -43,9 +49,10 @@ int main(void)
     s_entries = &entry;
     s_count = 1;
     s_disc = (PortDisc*)&entry;
-    for (int ram = 0; ram <= 1; ++ram)
+    for (int mode = 0; mode < 3; ++mode)
     {
-        in_memory = ram;
+        in_memory = mode == 1;
+        fixed_timestep = mode == 2;
         const long outcomes[] = { -1, 0, 12, 32 };
         for (unsigned i = 0; i < sizeof outcomes / sizeof outcomes[0]; ++i)
         {
@@ -54,7 +61,9 @@ int main(void)
             read_result = outcomes[i];
             callback_count = 0;
             DVDReadAsyncPrio(&file, buffer, sizeof buffer, 0, completed, 0);
-            if (!ram) port_yield();
+            assert((queued_work != NULL) == (mode == 0));
+            if (mode == 0) port_yield();
+            assert(!read_locked);
             assert(DVDGetCommandBlockStatus(&file.cb) == DVD_STATE_BUSY);
             assert(DVDGetCommandBlockStatus(&file.cb) == DVD_STATE_END);
             assert(callback_count == 1 && callback_result == read_result);

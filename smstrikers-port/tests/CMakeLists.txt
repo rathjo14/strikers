@@ -1,4 +1,11 @@
 # The port's own tests: small, no Aurora, no game data, so they run in every configuration.
+if(TARGET nlohmann_json::nlohmann_json)
+    add_executable(releases_test releases_test.cpp)
+    target_include_directories(releases_test PRIVATE ../include)
+    target_link_libraries(releases_test PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME releases COMMAND releases_test)
+endif()
+
 add_executable(chunk_bounds_test
     chunk_bounds_test.c
     ../src/platform/cam_endian.c
@@ -64,19 +71,24 @@ if(UNIX)
     add_test(NAME online_api COMMAND online_api_test)
 endif()
 
-# The two tool tests, pure Python, so they are one `ctest` away.
+# Native CTest cannot execute a Git Bash python3 shim on Windows.
+if(WIN32)
+    find_program(TEST_PYTHON NAMES python.exe python3.exe REQUIRED)
+else()
+    set(TEST_PYTHON python3)
+endif()
 add_test(NAME tool_genstubs
-         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_genstubs.py")
+         COMMAND ${TEST_PYTHON} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_genstubs.py")
 add_test(NAME tool_extract_disc
-         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_extract_disc.py")
+         COMMAND ${TEST_PYTHON} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_extract_disc.py")
 
 if(UNIX)
     add_executable(switch_dvd_test switch_dvd_test.c)
     target_include_directories(switch_dvd_test PRIVATE ../include)
     add_test(NAME switch_dvd COMMAND switch_dvd_test)
     add_test(NAME tool_switch_rebuild
-             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_switch_rebuild.py")
+             COMMAND ${TEST_PYTHON} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_switch_rebuild.py")
 endif()
 
 add_test(NAME online_translations
-         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen-online-translations.py" --check)
+         COMMAND ${TEST_PYTHON} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen-online-translations.py" --check)

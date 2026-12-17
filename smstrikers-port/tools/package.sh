@@ -149,6 +149,13 @@ for _l in $LINKED_LICENSES; do
 done
 LICENSES="$LICENSES $LINKED_LICENSES"
 
+if [ "$WINDOWS" = "1" ]; then
+    # Keep the private Python runtime under MatchLab so it cannot shadow game DLLs.
+    "${LAB_PYTHON:-python}" -B tools/package_match_lab.py
+    cp -R dist/lab-bundle/MatchLab "$OUT/MatchLab"
+    cp tools/MatchLab.txt "$OUT/"
+fi
+
 # The pipeline cache seed is optional: a build without one pays more on its first run.
 if [ -f "$BUILD/initial_pipeline_cache.db" ]; then
     cp "$BUILD/initial_pipeline_cache.db" "$OUT/"
@@ -242,6 +249,9 @@ for _l in $LICENSES; do
 done
 if [ -n "$SETTINGS_ARTEFACT" ]; then
     NEEDED_FILES="$NEEDED_FILES $SETTINGS_ARTEFACT"
+fi
+if [ "$WINDOWS" = "1" ]; then
+    NEEDED_FILES="$NEEDED_FILES MatchLab/MatchLab.exe MatchLab.txt MatchLab/_internal/python311.dll"
 fi
 for _need in $NEEDED_FILES; do
     if [ ! -e "$OUT/$_need" ]; then

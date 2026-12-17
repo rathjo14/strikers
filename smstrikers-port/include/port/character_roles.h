@@ -3,8 +3,7 @@
 // either side moves what the stat stands for by a fixed step. On unless strikers.ini sets
 // character_roles = 0.
 //
-// Local play only: online, every character is as the disc has it, since both machines must run the
-// same numbers. Then every stat reads 3 and every scale below is 1.
+// Online always uses the full V6 rules, independent of local configuration.
 
 #ifndef PORT_CHARACTER_ROLES_H
 #define PORT_CHARACTER_ROLES_H
@@ -38,6 +37,9 @@ enum
 
 // Non-zero when roles apply to a match created now.
 int PortCharacterRolesEnabled(void);
+
+// Clear per-attempt outcomes before kickoff of a fresh match or rematch.
+void PortCharacterRolesBeginMatch(void);
 
 // A short name for the class's role, e.g. "cannon"; "" for a class without one.
 const char* PortCharacterRoleName(int characterClass);

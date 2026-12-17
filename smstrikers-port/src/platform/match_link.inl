@@ -1,9 +1,35 @@
 // Windows only, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
+namespace aurora { extern AuroraConfig g_config; }
 namespace lab
 {
+static char ipc[1200];
+static SDL_Process* helper;
+static bool unavailable;
 const char* folder() {
-    static const char* dir = std::getenv("STRIKERS_LAB_DIR");
+    if (ipc[0]) return ipc;
+    const char* dir = std::getenv("STRIKERS_LAB_DIR");
     return dir && *dir ? dir : nullptr;
+}
+
+void start() {
+    const char* enabled = std::getenv("STRIKERS_MATCH_LAB");
+    const char* history = std::getenv("STRIKERS_MATCH_HISTORY");
+    if (folder() || (enabled && !std::strcmp(enabled,"0")) || (history && !std::strcmp(history,"0"))) return;
+    const char* base = SDL_GetBasePath();
+    const char* temp = std::getenv("TEMP");
+    if (!base || !temp || !*temp) return;
+    std::string exe = std::string(base) + "MatchLab\\MatchLab.exe";
+    if (!SDL_GetPathInfo(exe.c_str(), nullptr)) return;
+    char pid[24];
+    std::snprintf(pid,sizeof pid,"%d",_getpid());
+    const int n=std::snprintf(ipc,sizeof ipc,"%s\\strikers-lab-%s-%llu",temp,pid,
+                               (unsigned long long)SDL_GetPerformanceCounter());
+    if (n<0 || n>=(int)sizeof ipc) { ipc[0]=0; return; }
+    const char* user = aurora::g_config.userPath;
+    if (!user || !*user) { ipc[0]=0; return; }
+    const char* args[] = {exe.c_str(),"--attach",pid,ipc,"--user-dir",user,nullptr};
+    helper = SDL_CreateProcess(args,false);
+    if (!helper) { ipc[0]=0; unavailable=true; }
 }
 bool active, menu, confirm;
 bool open = std::getenv("STRIKERS_LAB_SHOW") != nullptr;
@@ -36,7 +62,7 @@ bool readState()
 
 void key(int code)
 {
-    if (!active || !folder()) return;
+    if (!active || !folder() || !state.id[0]) return;
     if (code == SDL_SCANCODE_F8) { open = !open; confirm = false; return; }
     if (!open) return;
     if (code == SDL_SCANCODE_F7) { selected = (selected+1)%4; confirm = false; return; }
@@ -61,6 +87,19 @@ void key(int code)
 
 void draw()
 {
+    if (helper && SDL_WaitProcess(helper,false,nullptr)) {
+        SDL_DestroyProcess(helper);
+        helper = nullptr;
+        ipc[0]=0;
+        unavailable=true;
+    }
+    if (menu && unavailable) {
+        ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x-16,12),ImGuiCond_Always,ImVec2(1,0));
+        ImGui::Begin("##LabOffline",nullptr,ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::TextUnformatted("Match Lab unavailable. Playing locally.");
+        ImGui::End();
+    }
     const bool wasActive = active;
     active = menu && folder();
     menu = false;
@@ -72,6 +111,7 @@ void draw()
     if (!wasActive || now - seen >= 250) {
         if (readState()) seen = now;
     }
+    if (!state.id[0]) return;
     if (!wasActive && std::getenv("STRIKERS_LAB_SHOW"))
         std::fprintf(stderr, "[lab] Drawing panel on %s, QR width %d\n", s_scene, state.width);
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
@@ -130,7 +170,6 @@ void draw()
 }
 } // namespace lab
 
-extern "C" void PortLabMenuFrame() { lab::menu = true; }
 extern "C" const char* PortLabRoster()
 {
     // Read once at kickoff. A new login later cannot claim an earlier result.

@@ -16,7 +16,8 @@ namespace aurora { extern AuroraConfig g_config; }
 #include "port/character_roles.h"
 #include "port/determinism.h"
 #include "port/online.h"
-#include "port/goalie_types.h"
+#include "port/lockstep.h"
+#include "port/rollback.h"
 #include "port/overlay.h"
 
 #include "Game/AI/Fielder.h"
@@ -163,26 +164,78 @@ int limit()
     return s_limit;
 }
 
-// Local Grudge Matches have their own output. Only a finished, closed recording becomes
+// Desktop match history has its own output. Only a finished, closed recording becomes
 // visible to the history reader. A rematch starts a fresh file without rotating the game log.
 FILE* s_history = NULL;
 char s_partial[1280];
 char s_complete[1280];
 
-FILE* output()
+// Rewinding a tick restores the counters and the end of the valid text.
+// Later events overwrite speculative text. Only the confirmed prefix reaches disk.
+const size_t kMaxOnline = 16 * 1024 * 1024;
+char* s_onlineText = NULL;
+size_t s_used = 0;
+unsigned int s_serial = 0;
+int s_humans = 0;
+// StatsTracker lives outside the simulation heap. Replaying a predicted hit or pass
+// must replace its old contribution instead of counting it twice.
+void save_player_stats(void (*append)(const void*, size_t))
 {
-    return s_history ? s_history : stderr;
+    const StatsTracker* stats = nlSingleton<StatsTracker>::s_pInstance;
+    const bool present = stats && PortSimOnline();
+    append(&present, sizeof present);
+    if (present)
+        append(stats->mCurrentPlayerStats, sizeof stats->mCurrentPlayerStats);
+}
+
+size_t restore_player_stats(const unsigned char* bytes)
+{
+    bool present;
+    memcpy(&present, bytes, sizeof present);
+    if (!present)
+        return sizeof present;
+    StatsTracker* stats = nlSingleton<StatsTracker>::s_pInstance;
+    if (stats)
+        memcpy(stats->mCurrentPlayerStats, bytes + sizeof present, sizeof stats->mCurrentPlayerStats);
+    return sizeof present + sizeof stats->mCurrentPlayerStats;
+}
+
+const bool s_reportState = (
+    PortSimStateHook(save_player_stats, restore_player_stats),
+    PortSimState(s_counts, sizeof s_counts), PortSimState(&s_shot, sizeof s_shot),
+    PortSimState(&s_lastClock, sizeof s_lastClock), PortSimState(&s_lastTrack, sizeof s_lastTrack),
+    PortSimState(&s_extra, sizeof s_extra), PortSimState(&s_holder, sizeof s_holder),
+    PortSimState(&s_free, sizeof s_free), PortSimState(&s_freeSince, sizeof s_freeSince),
+    PortSimState(&s_used, sizeof s_used), true);
+
+void write_line(const char* fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    if (!s_onlineText)
+        vfprintf(s_history ? s_history : stderr, fmt, args);
+    else if (s_used < kMaxOnline)
+    {
+        const size_t left = kMaxOnline - s_used;
+        const int n = vsnprintf(s_onlineText + s_used, left, fmt, args);
+        s_used += n < 0 || (size_t)n >= left ? left : (size_t)n;
+    }
+    va_end(args);
 }
 
 void start_history()
 {
 #if defined(PORT_USE_AURORA) && !defined(__SWITCH__)
     const GameInfoManager* info = nlSingleton<GameInfoManager>::s_pInstance;
-    if (!info || !info->IsInFriendlyMode() || info->mIsInStrikers101Mode || PortOnlineActive()
+    const bool online = PortSimOnline() != 0;
+    if (!info || !info->IsInFriendlyMode() || info->mIsInStrikers101Mode || (!online && PortOnlineActive())
         || PortBenchEnabled() || PortInputReplayStatus(NULL, NULL, NULL, NULL, NULL)
         || env_int("STRIKERS_MATCH_HISTORY", 1) == 0)
         return;
 
+    const char* roster = PortLabRoster();
+    if (online && !strcmp(roster, "off"))
+        return;
     const char* user = aurora::g_config.userPath;
     if (!user || !*user)
         return;
@@ -210,9 +263,43 @@ void start_history()
         fprintf(stderr, "[history] Cannot open a new recording.\n");
         return;
     }
-    fprintf(s_history, "[history] mode=grudge id=%s started=%lld build=%s stadium=%d pad0=%d pad1=%d pad2=%d pad3=%d lab=%s\n",
-            id, started, STRIKERS_VERSION_STR, (int)info->GetStadium(), info->GetPlayingSide(0),
-            info->GetPlayingSide(1), info->GetPlayingSide(2), info->GetPlayingSide(3), PortLabRoster());
+    int sides[4] = {-1,-1,-1,-1}, slots[4] = {-1,-1,-1,-1};
+    if (online)
+    {
+        const OnlineState& state = *PortOnlineGetState();
+        s_serial = state.matchSerial;
+        s_humans = 0;
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            if (state.desc.slotMachine[slot] < 0)
+                continue;
+            s_humans |= 1 << slot;
+            const int local = PortOnlineSlotLocalPort(slot);
+            if (local >= 0 && local < 4 && state.desc.slotMachine[slot] == state.self)
+            {
+                sides[local] = state.desc.padSide[slot];
+                slots[local] = slot;
+            }
+        }
+        s_used = 0;
+        s_onlineText = (char*)malloc(kMaxOnline);
+        if (!s_onlineText || !state.roomId || !s_humans)
+        {
+            PortMatchReportCancel();
+            return;
+        }
+        fprintf(s_history, "[history] mode=online session=m%08x%08x%016llx slot0=%d slot1=%d slot2=%d slot3=%d ",
+                (unsigned)state.roomId, s_serial, (unsigned long long)state.descHash,
+                slots[0], slots[1], slots[2], slots[3]);
+    }
+    else
+    {
+        fprintf(s_history, "[history] mode=grudge ");
+        for (int i = 0; i < 4; ++i)
+            sides[i] = info->GetPlayingSide(i);
+    }
+    fprintf(s_history, "id=%s started=%lld build=%s stadium=%d pad0=%d pad1=%d pad2=%d pad3=%d lab=%s\n",
+            id, started, STRIKERS_VERSION_STR, (int)info->GetStadium(), sides[0], sides[1], sides[2], sides[3], roster);
 #endif
 }
 
@@ -220,6 +307,16 @@ void close_history(bool finished)
 {
     if (!s_history)
         return;
+    if (s_onlineText)
+    {
+        if (finished && (s_used >= kMaxOnline || fwrite(s_onlineText, 1, s_used, s_history) != s_used))
+        {
+            fprintf(stderr, "[history] Online recording too large or write failed.\n");
+            finished = false;
+        }
+        free(s_onlineText);
+        s_onlineText = NULL;
+    }
     const bool error = ferror(s_history) != 0;
     const bool closed = fclose(s_history) == 0;
     s_history = NULL;
@@ -228,7 +325,7 @@ void close_history(bool finished)
     else if (error || !closed || rename(s_partial, s_complete) != 0)
         fprintf(stderr, "[history] Could not save the completed match.\n");
     else
-        fprintf(stderr, "[history] Saved local Grudge Match.\n");
+        fprintf(stderr, "[history] Saved completed match.\n");
 }
 
 bool plays()
@@ -346,7 +443,7 @@ void play(const char* kind, const void* who, const char* format, ...)
         vsnprintf(extra, sizeof extra, format, args);
         va_end(args);
     }
-    fprintf(output(), "[play] t=%.2f e=%.2f k=%s s=%d p=%d x=%.1f y=%.1f%s%s\n", (double)game_clock(), (double)s_extra, kind, side, slot,
+    write_line("[play] t=%.2f e=%.2f k=%s s=%d p=%d x=%.1f y=%.1f%s%s\n", (double)game_clock(), (double)s_extra, kind, side, slot,
             (double)x, (double)y, extra[0] != '\0' ? " " : "", extra);
 }
 
@@ -473,7 +570,7 @@ void track(float clock)
     char owner = '-';
     if (where(g_pBall->m_pOwner, &side, &slot))
         owner = (char)('0' + side * kSlots + slot);
-    fprintf(output(), "[track] t=%.2f e=%.2f o=%c b=%03x%03x%03x p=%s\n", (double)clock, (double)s_extra, owner,
+    write_line("[track] t=%.2f e=%.2f o=%c b=%03x%03x%03x p=%s\n", (double)clock, (double)s_extra, owner,
             hex3(g_pBall->m_v3Position.x, 51.2f), hex3(g_pBall->m_v3Position.y, 51.2f), hex3(g_pBall->m_v3Position.z, 0.0f), players);
 }
 
@@ -559,12 +656,12 @@ void report(const cGame* game, bool capped)
         bowser = info->IsBowserAttackEnabled() ? 1 : 0;
     }
 
-    fprintf(output(),
+    write_line(
         "[report] match n=%d format=%d time=%.1f duration=%.1f overtime=%d capped=%d score0=%d score1=%d roles=%d skill=%d items=%d"
-        " super_strikes=%d bowser=%d goalie0=%s goalie1=%s goal_x=%.2f side_y=%.2f attack0=%d net_width=%.3f net_height=%.3f net_depth=%.3f\n",
+        " super_strikes=%d bowser=%d goalie0=standard goalie1=standard goal_x=%.2f side_y=%.2f attack0=%d net_width=%.3f net_height=%.3f net_depth=%.3f\n",
         s_matches + 1, kFormat, (double)time, (double)duration, game->mInSuddenDeath ? 1 : 0, capped ? 1 : 0, score[0], score[1],
-        PortCharacterRolesEnabled(), skill, items, superStrikes, bowser, PortGoalieTypeName(PortGoalieTypeActive(0)),
-        PortGoalieTypeName(PortGoalieTypeActive(1)), fabs((double)cField::GetGoalLineX(1u)), fabs((double)cField::GetSidelineY(1u)),
+        PortCharacterRolesEnabled(), skill, items, superStrikes, bowser,
+        fabs((double)cField::GetGoalLineX(1u)), fabs((double)cField::GetSidelineY(1u)),
         (int)attack_direction(0), (double)cNet::GetNetWidth(), (double)cNet::GetNetHeight(), (double)PhysicsNet::sfPhysicsNetDepth);
 
     for (int side = 0; side < kSides; side++)
@@ -580,7 +677,7 @@ void report(const cGame* game, bool capped)
             const int cc = (int)player->m_eCharacterClass;
             const double seen = c.seen > 0.0f ? c.seen : 1.0;
 
-            fprintf(output(),
+            write_line(
                 "[report] player side=%d slot=%d class=%s speed=%d shooting=%d passing=%d skill=%d strength=%d"
                 " goals=%d goals_first_time=%d goals_super=%d super_attempts=%d shots=%d shots_first_time=%d shots_on_goal=%d"
                 " chance_before=%.2f chance=%.2f assists=%d passes=%d passes_all=%d lobs=%d passes_received=%d passes_intercepted=%d"
@@ -601,7 +698,7 @@ void report(const cGame* game, bool capped)
                 (double)c.sumForward / seen, (double)c.sumAcross / seen, (double)c.down);
         }
     }
-    fprintf(output(), "[report] end n=%d\n", s_matches + 1);
+    write_line("[report] end n=%d\n", s_matches + 1);
     if (!s_history)
         fflush(stderr);
 }
@@ -649,6 +746,31 @@ void PortMatchReportBegin(void)
     s_reported = false;
 }
 
+void PortMatchReportOnlineEnd(unsigned int tick, unsigned long long hash)
+{
+    if (!s_onlineText)
+        return;
+    const OnlineState& state = *PortOnlineGetState();
+    bool complete = live() && state.matchSerial == s_serial && !state.desyncCount && !state.desync;
+    for (int i = 0; i < 4; ++i)
+        if (s_humans & (1 << i))
+        {
+            const int kind = PortOnlineSlotKind(i);
+            if (kind != ONLINE_SLOT_LOCAL && kind != ONLINE_SLOT_REMOTE)
+                complete = false;
+        }
+    if (!complete)
+    {
+        PortMatchReportCancel();
+        return;
+    }
+    write_line("[confirmed] tick=%u hash=h%016llx\n", tick, hash);
+    report(g_pGame, false);
+    close_history(true);
+    s_reported = true;
+    ++s_matches;
+}
+
 void PortMatchReportUpdate(void)
 {
     if (!live())
@@ -657,6 +779,8 @@ void PortMatchReportUpdate(void)
     follow_ball();
     measure();
 
+    if (s_onlineText)
+        return; // The game can still roll back until online_end.
     const bool over = g_pGame->GetGameState() == GS_END_GAME;
     const bool capped = !s_history && !over && g_pGame->m_pGameClock->m_fTimer > g_pGame->m_fGameDuration + overtime_cap();
     if (!over && !capped)

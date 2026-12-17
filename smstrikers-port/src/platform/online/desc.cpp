@@ -82,6 +82,7 @@ extern "C" void PortOnlineDescDefault(OnlineMatchDesc* desc)
 {
     std::memset(desc, 0, sizeof *desc);
     desc->protocol = ONLINE_PROTOCOL_VERSION;
+    desc->roleRevision = ONLINE_ROLE_REVISION;
     desc->gameTime = 180;
     desc->team[0] = 3;       // TEAM_MARIO
     desc->team[1] = 2;       // TEAM_LUIGI
@@ -158,8 +159,8 @@ extern "C" const char* PortOnlineDescCheck(const OnlineMatchDesc* d)
         return "pureGame";
     if (!is_flag(d->pauseAllowed))
         return "pauseAllowed";
-    if (d->reserved0 != 0)
-        return "reserved";
+    if (d->roleRevision != ONLINE_ROLE_REVISION)
+        return "roleRevision";
     for (uint8_t b : d->reserved)
         if (b != 0)
             return "reserved";
@@ -173,6 +174,7 @@ extern "C" void PortOnlineDescEncode(const OnlineMatchDesc* d, uint8_t out[ONLIN
     put16(out + 2, d->gameTime);
     put32(out + 4, d->build);
     put32(out + 8, d->dataFamily);
+    put32(out + 12, d->roleRevision);
     put32(out + 16, d->seed);
     for (int i = 0; i < 2; i++)
     {
@@ -206,7 +208,7 @@ extern "C" const char* PortOnlineDescDecode(const uint8_t in[ONLINE_DESC_BYTES],
     d.gameTime = get16(in + 2);
     d.build = get32(in + 4);
     d.dataFamily = get32(in + 8);
-    d.reserved0 = get32(in + 12);
+    d.roleRevision = get32(in + 12);
     d.seed = get32(in + 16);
     for (int i = 0; i < 2; i++)
     {

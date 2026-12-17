@@ -1,0 +1,375 @@
+"""Sync completed linked local and online matches and their participant-only recordings."""
+import argparse
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from urllib import request, error
+import webbrowser
+
+from match_history import history_folder, read_game
+
+SITE = "https://strikers-match-lab.firebaseapp.com/"
+ENDPOINT = "https://us-central1-strikers-match-lab.cloudfunctions.net/controller_link"
+
+
+class Rejected(Exception):
+    """Permanent refusal. Never retry a different identity on the same result."""
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def call(action, **fields):
+    data = json.dumps({"data": dict(fields, action=action)}).encode()
+    req = request.Request(ENDPOINT, data, {"Content-Type": "application/json"})
+    try:
+        with request.build_opener(NoRedirect).open(req, timeout=7) as r:
+            return json.load(r)["result"]
+    except error.HTTPError as ex:
+        # A gateway error (including an HTML 403) must not discard an offline game.
+        with ex:
+            try:
+                status = json.load(ex)["error"]["status"]
+            except (ValueError, TypeError, KeyError):
+                status = None
+        if ex.code in (400, 401, 403, 409) and status in (
+                "INVALID_ARGUMENT", "UNAUTHENTICATED", "PERMISSION_DENIED", "ALREADY_EXISTS"):
+            raise Rejected(status) from None
+        raise
+
+
+class Blob(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("ptr", ctypes.c_void_p)]
+
+
+def protect(data, decrypt=False):
+    # Windows DPAPI binds saved grants to this user's Windows login.
+    buf = ctypes.create_string_buffer(data)
+    src, dest = Blob(len(data), ctypes.addressof(buf)), Blob()
+    api = ctypes.windll.crypt32
+    func = api.CryptUnprotectData if decrypt else api.CryptProtectData
+    if not func(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(dest)):
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(dest.ptr, dest.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(dest.ptr))
+
+
+def write(path, contents):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(contents)
+    for attempt in range(6):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(.015)
+
+
+def make_url(key, pad, issued):
+    link_id = hashlib.sha256(key.encode("ascii")).hexdigest()
+    return f"{SITE}#pair={link_id}&pad={pad}&at={issued}"
+
+
+def matrix(url):
+    try:
+        import qrcode
+    except ImportError:
+        return 0, ""
+    image = qrcode.QRCode(border=4)
+    image.add_data(url)
+    grid = image.get_matrix()
+    return len(grid), "".join("1" if cell else "0" for row in grid for cell in row)
+
+
+def result(path, snapshots):
+    with path.open(encoding="utf8") as stream:
+        header = stream.readline(1024).split()
+    roster = next((x[4:] for x in header if x.startswith("lab=")), "")
+    if roster not in snapshots:
+        return None
+    row, plays, track = read_game(path)
+    meta = row[-1]
+    pads = [dict(pad=i, side=side, key=snapshots[roster][str(i)])
+            for i, side in enumerate(meta["pads"], 1)
+            if side in (0, 1) and str(i) in snapshots[roster]]
+    if not pads or meta["id"] != path.stem:
+        return None
+    game = dict(id=meta["id"], started=meta["started"], homeTeam=row[3], awayTeam=row[4],
+                homeGoals=row[5], awayGoals=row[6], pads=pads)
+    game["build"] = meta["build"]
+    if meta["mode"] == "online":
+        fields = dict(w.split("=", 1) for w in header if "=" in w)
+        with path.open(encoding="utf8") as stream:
+            end = next(line.strip() for line in stream if line.startswith("[confirmed] "))
+        # Stable across both machines, different for a rematch. No peer identifiers.
+        game["online"] = dict(
+            match=hashlib.sha256(fields["session"].encode()).hexdigest(),
+            finish=hashlib.sha256(end.encode()).hexdigest(),
+            slots=[int(fields["slot%d" % (p["pad"] - 1)]) for p in pads])
+    public = {k:meta[k] for k in ("started","rules","roles","goalies","build")}
+    game["detail"] = [row[:-1] + [public], plays, track]
+    return game
+
+
+class Companion:
+    def __init__(self, folder, ipc):
+        self.folder, self.ipc = folder, ipc
+        self.vault = folder / "controllers.bin"
+        data = json.loads(protect(self.vault.read_bytes(), True)) if self.vault.exists() else {}
+        self.players = {i: p for i, p in data.get("players", {}).items()
+                        if p["remember"] and p["expires"] > time.time()}
+        self.queue = data.get("queue", {})
+        self.snapshots = data.get("snapshots", {})
+        self.seen = set()
+        self.pending = None
+        self.retry = self.poll = self.check = 0
+        self.note = "Guest games stay on this PC."
+        self.roster = "off"
+        # Recover completed files if the previous game or launcher was interrupted.
+        self.scan()
+        self.snapshots = {}
+        self.publish(True)
+
+    def save(self):
+        data = dict(players=self.players, queue=self.queue, snapshots=self.snapshots)
+        write(self.vault, protect(json.dumps(data).encode()))
+
+    def publish(self, changed=False):
+        if changed:
+            self.roster = "r" + secrets.token_hex(12) if self.players else "off"
+            if self.players:
+                self.snapshots[self.roster] = {i: p["key"] for i, p in self.players.items()}
+            self.save()
+        names = [self.players.get(str(i), {}).get("alias", "Guest") for i in range(1, 5)]
+        pending, width, bits = 0, 0, ""
+        note = self.note
+        if self.pending:
+            pending = self.pending["pad"]
+            width, bits = self.pending["qr"]
+            note = f"P{pending}  Scan or press F10. Valid for 5 min." if width else "Press F10 to continue in your browser."
+        elif self.queue:
+            note = f"{len(self.queue)} match(es) waiting to sync."
+        state = "\n".join([self.roster, note, *names, f"{pending} {width}", bits, ""])
+        write(self.ipc / "state.txt", state.encode("ascii"))
+
+    def commands(self):
+        path = self.ipc / "command.txt"
+        if not path.exists():
+            return
+        try:
+            line = path.read_text(encoding="ascii")
+            if not line.endswith("\n"):
+                return
+            path.unlink()
+        except PermissionError:
+            return
+        pad, action = line.strip().split()
+        if pad not in ("1", "2", "3", "4"):
+            return
+        if action == "forget" and pad in self.players:
+            p = self.players.pop(pad)
+            self.note = f"P{pad} signed out."
+            # A late file from a signed-out roster must not be submitted on restart.
+            self.snapshots = {k: slots for k, slots in self.snapshots.items()
+                              if p["key"] not in slots.values()}
+            self.queue = {k: g for k, g in self.queue.items()
+                          if all(slot["key"] != p["key"] for slot in g["pads"])}
+            self.publish(True)
+            try:
+                call("forget", key=p["key"])
+            except (OSError, Rejected):
+                self.note = "Signed out locally. Check linked devices online."
+                self.publish()
+            return
+        if action == "cancel":
+            self.pending = None
+            self.note = "Link request cancelled."
+        elif action in ("pair", "browser") and pad not in self.players:
+            if not self.pending or self.pending["pad"] != pad:
+                key, issued = secrets.token_hex(32), int(time.time())
+                url = make_url(key, pad, issued)
+                self.pending = dict(pad=pad, key=key, issued=issued, url=url, qr=matrix(url))
+                self.poll = time.monotonic() + 3
+            if action == "browser":
+                webbrowser.open(self.pending["url"])
+        self.publish()
+
+    def status(self, pad, key):
+        try:
+            data = call("status", key=key)
+        except Rejected:
+            data = {"pending": True}
+        if data.get("pending") or data.get("pad") != int(pad):
+            if pad in self.players:
+                del self.players[pad]
+                self.note = f"P{pad} disconnected."
+                self.publish(True)
+            return
+        if pad not in self.players:
+            self.players[pad] = dict(data, key=key)
+            self.pending = None
+            self.note = f"P{pad} linked. Stats and replays sync automatically."
+            self.publish(True)
+
+    def scan(self):
+        for path in self.folder.glob("*.txt"):
+            if path.name in self.seen:
+                continue
+            if self.snapshots:
+                try:
+                    game = result(path, self.snapshots)
+                except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+                    game = None
+                except OSError:
+                    continue
+                if game:
+                    self.queue[game["id"]] = game
+                    self.save()
+            self.seen.add(path.name)
+
+    def flush(self):
+        for match_id, game in list(self.queue.items()):
+            try:
+                if not call("submit", game=game).get("saved"):
+                    return
+                self.note = "Match saved to Match Lab."
+            except Rejected as ex:
+                if ex.args == ("INVALID_ARGUMENT",) and "detail" in game:
+                    # Oversized or unsupported recording. Preserve the result.
+                    del game["detail"]
+                    self.save()
+                    continue
+                self.note = ("Conflicting match result. Saved locally only." if ex.args == ("ALREADY_EXISTS",)
+                             else "Local only. Check links and use one account per pad.")
+            del self.queue[match_id]
+            self.save()
+            self.publish()
+            print(self.note, flush=True)
+
+    def tick(self):
+        self.commands()
+        now = time.monotonic()
+        for pad, p in list(self.players.items()):
+            if p["expires"] <= time.time():
+                del self.players[pad]
+                self.note = f"P{pad} expired. Please link again."
+                self.publish(True)
+        if self.pending and time.time() > self.pending["issued"] + 300:
+            self.pending = None
+            self.note = "Request expired. Press F9 for a new code."
+            self.publish()
+        if self.pending and now >= self.poll:
+            self.poll = now + 4
+            self.status(self.pending["pad"], self.pending["key"])
+        if now >= self.retry:
+            self.retry = now + 15
+            self.flush()
+        if now >= self.check:
+            self.check = now + 300
+            for pad, p in list(self.players.items()):
+                self.status(pad, p["key"])
+
+    def run(self, exe):
+        child = subprocess.Popen([str(exe)], cwd=exe.parent,
+                                 env=dict(os.environ, STRIKERS_LAB_DIR=str(self.ipc)))
+        self.monitor(lambda: child.poll() is None)
+        return child.returncode
+
+    def monitor(self, running):
+        scan_at = 0
+        while running():
+            if time.monotonic() >= scan_at:
+                before = len(self.queue)
+                self.scan()
+                if len(self.queue) != before:
+                    self.retry = 0
+                    self.publish()
+                scan_at = time.monotonic() + 1
+            try:
+                self.tick()
+            except (OSError, ValueError, KeyError):
+                self.note = "Offline. Linked games retry automatically."
+                self.publish()
+            time.sleep(.25)
+        self.scan()
+        try:
+            self.flush()
+        except (OSError, ValueError, KeyError):
+            print("Results queued. Open the linked launcher again to retry.")
+        self.snapshots = {}
+        self.players = {i: p for i, p in self.players.items() if p["remember"]}
+        self.save()
+
+
+
+@contextmanager
+def game_session(pid, ipc):
+    # Wait on the exact game process. A later process reusing its ID cannot inherit this link.
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        raise ctypes.WinError()
+    try:
+        ipc.mkdir()
+        try:
+            yield lambda: kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) == 258
+        finally:
+            for name in ("state.txt", "state.tmp", "command.txt"):
+                (ipc / name).unlink(missing_ok=True)
+            ipc.rmdir()
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def main():
+    import msvcrt
+    if sys.argv[1:] == ["--self-test"]:
+        size, bits = matrix(make_url("ab" * 32, 4, 1797379912))
+        return int(not (0 < size < 100 and len(bits) == size**2
+                        and protect(protect(b"test"), True) == b"test"))
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--user-dir", type=Path)
+    parser.add_argument("--attach", type=int, metavar="GAME_PID")
+    parser.add_argument("path", type=Path, help="game executable, or private session folder with --attach")
+    args = parser.parse_args()
+    if getattr(sys, "frozen", False) and not args.attach:
+        # Only the source launcher accepts an executable.
+        return 0
+    folder = args.user_dir / "match-history" if args.user_dir else history_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    if not getattr(sys, "frozen", False):
+        sys.path.append(str(Path(os.environ["LOCALAPPDATA"]) / "Strikers Match Lab/python"))
+    with (folder / "link.lock").open("a+b") as lock:
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise SystemExit("Match Lab is already running. Close the other linked game first.")
+        if args.attach:
+            with game_session(args.attach, args.path) as running:
+                Companion(folder, args.path).monitor(running)
+            return 0
+        with tempfile.TemporaryDirectory() as temp:
+            print("Match Lab is running. Keep this window open. Press F8 on the main menu.")
+            return Companion(folder, Path(temp)).run(args.path.resolve())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -299,7 +299,9 @@ void EventManager::DispatchEvents()
             nlDLRingAddEnd(&pending, e);
             continue;
         }
-        PortMatchReportEvent(e->m_uEventID, &e->m_data); // PORT: the match report reads every event; off unless asked for
+        // Online the simulation records this event once per tick, before presentation.
+        if (!PortSimOnline())
+            PortMatchReportEvent(e->m_uEventID, &e->m_data);
         if (m_handlers != 0)
         {
             EventHandler* it = nlDLRingGetStart(m_handlers);

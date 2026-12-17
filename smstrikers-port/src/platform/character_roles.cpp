@@ -8,6 +8,8 @@
 
 #include "port/match_report.h"
 #include "port/online.h"
+#include "port/lockstep.h"
+#include "port/rollback.h"
 
 #include "Game/Character.h"
 #include "Game/CharacterTweaks.h"
@@ -154,6 +156,9 @@ struct Attempt
 const int kAttempts = 16;
 Attempt s_attempts[kAttempts];
 int s_nextAttempt = 0;
+// A corrected input can change which tackles started or consumed a random draw.
+const bool s_attemptState = (PortSimState(s_attempts, sizeof s_attempts),
+                             PortSimState(&s_nextAttempt, sizeof s_nextAttempt), true);
 
 Attempt& attempt_of(const void* tackler)
 {
@@ -161,7 +166,6 @@ Attempt& attempt_of(const void* tackler)
         if (s_attempts[i].tackler == tackler)
             return s_attempts[i];
 
-    // Players of an earlier match are still in the table and are overwritten in turn.
     Attempt& a = s_attempts[s_nextAttempt];
     s_nextAttempt = (s_nextAttempt + 1) % kAttempts;
     a.tackler = tackler;
@@ -182,6 +186,8 @@ int strength_edge(int cc, int against) { return edge(PORT_STAT_STRENGTH, cc, aga
 // 1, 2, 4, 8 and 16 for rules 1 to 5; unset, all five are on. For trying each alone in the match lab.
 bool rule(int n)
 {
+    if (PortSimOnline() || PortOnlineActive())
+        return true;
     static int s_rules = -1;
     if (s_rules < 0)
     {
@@ -219,10 +225,17 @@ void log_tweaks(const char* when, int cc, const FielderTweaks* t)
 
 } // namespace
 
+void PortCharacterRolesBeginMatch(void)
+{
+    memset(s_attempts, 0, sizeof s_attempts);
+    s_nextAttempt = 0;
+}
+
 int PortCharacterRolesEnabled(void)
 {
-    if (PortOnlineActive())
-        return 0;
+    // Selection precedes simulation. Keep the rules fixed through rollback and disconnects.
+    if (PortSimOnline() || PortOnlineActive())
+        return 1;
     const char* value = getenv("STRIKERS_CHARACTER_ROLES");
     return value == NULL || strcmp(value, "0") != 0;
 }

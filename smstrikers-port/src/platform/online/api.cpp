@@ -306,7 +306,8 @@ online::Identity make_identity(void)
     // Every platform plays every other: the binary family is reported, never compared, and a pair
     // that computes differently shows up as a desync.
     const uint32_t h = fnv32(2166136261u, version, std::strlen(version));
-    id.build = fnv32(h, &protocol, sizeof protocol);
+    const uint32_t revision = ONLINE_ROLE_REVISION;
+    id.build = fnv32(fnv32(h, &protocol, sizeof protocol), &revision, sizeof revision);
     // USA and Europe share a data family.
     const char* family = id.dataRegion == 1 ? "strikers data japan" : "strikers data usa-europe";
     id.dataFamily = fnv32(2166136261u, family, std::strlen(family));

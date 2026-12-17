@@ -1,6 +1,7 @@
 // A report of each finished match, for scripts that play many of them and add up what happened.
 //
-// Desktop Grudge Matches save automatically to match-history/ under the user folder.
+// Desktop Grudge Matches and linked online games save to match-history/ under the user folder.
+// Online games finalize after the last confirmed tick. Disconnects discard the recording.
 // STRIKERS_MATCH_HISTORY=0 disables this. Only finished games are saved, with no overtime cap.
 // Setting STRIKERS_MATCH_REPORT selects script mode instead. Its value is how many matches before the game
 // quits by itself, 0 for no limit. Then, on stderr:
@@ -45,6 +46,8 @@ extern "C" {
 // From cGame::BeginGame: a new match, every count back to nothing.
 void PortMatchReportBegin(void);
 void PortMatchReportCancel(void);
+// Called only after lockstep confirms all inputs through the final tick.
+void PortMatchReportOnlineEnd(unsigned int tick, unsigned long long hash);
 
 // STRIKERS_MATCH_FAST=1 skips submitting graphics only for a fixed-step, null-backend lab match.
 int PortMatchSkipDraw(void);

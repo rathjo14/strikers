@@ -1,4 +1,5 @@
 #include "Game/Game.h"
+#include "port/character_roles.h"
 #include "Game/Sys/clock.h"
 #include "Game/Sys/eventman.h"
 #include "Game/Team.h"
@@ -471,6 +472,7 @@ void cGame::BeginGame(bool bRematch, bool bStraightToKickoff)
 
     // PORT: one FP environment and fresh statics per match, whatever the process ran before.
     PortSimHygieneBeginMatch();
+    PortCharacterRolesBeginMatch();
     OSReport("[match] begin rematch=%d kickoff=%d\n",
              bRematch ? 1 : 0, bStraightToKickoff ? 1 : 0);
     // PORT: the match report counts from here.

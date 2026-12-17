@@ -34,8 +34,8 @@ jobs:
           PLATFORM: ${{ inputs.platform || 'all' }}
           TARGETS: |
             [
-              {"name": "macos-arm64", "runner": "macos-15", "archive": "tar.gz"},
-              {"name": "macos-x86_64", "runner": "macos-15-intel", "archive": "tar.gz"},
+              {"name": "macos-arm64", "runner": "macos-26", "archive": "tar.gz"},
+              {"name": "macos-x86_64", "runner": "macos-26-intel", "archive": "tar.gz"},
               {"name": "linux-x86_64", "runner": "ubuntu-24.04", "archive": "tar.gz"},
               {"name": "linux-arm64", "runner": "ubuntu-24.04-arm", "archive": "tar.gz"},
               {"name": "windows-x86_64", "runner": "windows-2022", "archive": "zip"}
@@ -57,6 +57,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Set up Windows helper build
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install Windows packaging tools
+        if: runner.os == 'Windows'
+        run: |
+          python -m venv "$env:RUNNER_TEMP/lab-freeze"
+          $python = "$env:RUNNER_TEMP/lab-freeze/Scripts/python.exe"
+          & $python -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2
+          "LAB_PYTHON=$($python.Replace('\','/'))" >> $env:GITHUB_ENV
+
       - name: Install toolchain (Windows)
         if: runner.os == 'Windows'
         run: choco install -y ninja llvm
@@ -66,7 +79,7 @@ jobs:
         run: brew install ninja
 
       - name: Install Qt (settings app)
-        if: runner.os != 'Linux' && matrix.name != 'macos-x86_64'
+        if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
@@ -86,14 +99,16 @@ jobs:
         working-directory: smstrikers-port
         shell: bash
         run: |
+          python3 tools/test_check_release.py
           python3 tools/test_genstubs.py
           python3 tools/test_extract_disc.py
 
-      - name: Target Big Sur on Intel without the newer Qt settings app
-        if: matrix.name == 'macos-x86_64'
+      # Qt 6.8 links AGL, which is absent from the macOS 26 SDK.
+      - name: Package the standalone game on Mac
+        if: runner.os == 'macOS'
         run: |
-          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
           echo "SETTINGS=0" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
 
       - name: Configure
         if: runner.os != 'Linux'
@@ -154,6 +169,21 @@ jobs:
         shell: bash
         run: ./tools/package.sh build-aur "strikers-${{ matrix.name }}" "${{ matrix.archive }}"
 
+      - name: Check desktop archive contents before upload
+        working-directory: smstrikers-port
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.name }}
+          FORMAT: ${{ matrix.archive }}
+        run: python3 -B tools/check_release.py "$PLATFORM" "dist/strikers-$PLATFORM.$FORMAT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the Windows helper from the extracted ZIP
+        if: runner.os == 'Windows'
+        working-directory: smstrikers-port
+        run: |
+          Expand-Archive dist/strikers-windows-x86_64.zip -DestinationPath "$env:RUNNER_TEMP/strikers test"
+          python -B tools/package_match_lab.py "$env:RUNNER_TEMP/strikers test/MatchLab/MatchLab.exe"
+
       - name: Verify Mac architecture and report minimum OS
         if: runner.os == 'macOS'
         working-directory: smstrikers-port
@@ -161,8 +191,8 @@ jobs:
           PLATFORM: ${{ matrix.name }}
         run: |
           binary="dist/strikers-$PLATFORM/strikers"
-          lipo -verify_arch "${PLATFORM#macos-}" "$binary"
-          vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          lipo "$binary" -verify_arch "${PLATFORM#macos-}"
+          xcrun vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: AppImage (Linux)
         id: appimage
@@ -258,6 +288,10 @@ jobs:
       - name: Package
         run: docker exec build ./tools/switch/package.sh build-switch strikers-switch
 
+      - name: Check Switch archive contents before upload
+        shell: bash
+        run: python3 -B tools/check_release.py switch dist/strikers-switch.zip | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Return the tree to the runner user
         run: docker exec build chown -R "$(id -u):$(id -g)" .
 
@@ -311,6 +345,8 @@ jobs:
           body: |
             Experimental builds for Windows x64, Intel Mac, Apple Silicon Mac and homebrew Switch.
             Supply your own game data. Use matching builds on both machines.
-            Intel Mac omits the settings app. Put your disc image beside the strikers executable.
+            Mac builds omit the settings app. Put your disc image beside the strikers executable.
             Switch rooms support Switch players only. Cross-platform desktop play is unverified.
-            Custom roles and goalie types are offline only. Online results do not sync to Match Lab.
+            Online play uses V6 character stats and standard goalies.
+            Windows includes optional Match Lab sign-in. Press F8 on the main menu to link a controller.
+            Desktop builds notify you of newer compatible releases. Press U to view an update.

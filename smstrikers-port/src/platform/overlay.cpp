@@ -1,6 +1,12 @@
 // The debug overlay and menu. See include/port/overlay.h for why it is ImGui, where it is drawn,
 // and why game state is pushed here rather than pulled.
 
+#include <atomic>
+#ifdef _WIN32
+#include <process.h>
+#endif
+#include "port/releases.h"
+#include "strikers_version.h"
 #include "port/overlay.h"
 #include "port/match_link.h"
 #include "port/aspect.h"
@@ -620,11 +626,32 @@ int PortDebugPopCommand(PortDebugCommand* out)
     return 0;
 }
 
+#include "release_check.inl"
 #ifdef _WIN32
 #include "match_link.inl"
 #endif
 
-// The hotkeys. All function keys, deliberately: Aurora reads the raw keyboard state for the pad
+extern "C" void PortLabMenuFrame()
+{
+    updates::atMenu = true;
+#ifdef _WIN32
+    lab::menu = true;
+#endif
+}
+
+static void start_desktop_services()
+{
+    // Leave batch simulations, input tests and scripted games entirely offline.
+    if (PortBenchEnabled() || std::getenv("STRIKERS_MATCH_REPORT") ||
+        std::getenv("STRIKERS_CONTROL") || std::getenv("STRIKERS_REPLAY_INPUT") ||
+        std::getenv("STRIKERS_ONLINE_AUTOTEST")) return;
+    updates::start();
+#ifdef _WIN32
+    lab::start();
+#endif
+}
+
+// The hotkeys use function keys or unbound keys like U: Aurora reads the raw keyboard state for the pad
 // bindings regardless of what the event pump does with an event, so a letter here would also press
 // a button.
 void PortOverlayHandleKey(int scancode, int down)
@@ -661,6 +688,9 @@ void PortOverlayHandleKey(int scancode, int down)
         *scale = (*scale == 0.25f) ? 1.0f : 0.25f;
         break;
     }
+    case SDL_SCANCODE_U:
+        updates::open();
+        break;
     case SDL_SCANCODE_F11:
         set_fullscreen(!is_fullscreen());
         break;
@@ -1887,7 +1917,10 @@ void PortOverlayDraw(void)
     // STRIKERS_CONTROL, polled here because this runs every frame before the STRIKERS_OVERLAY test
     // and inside Aurora's frame, which is where shot has to ask for its readback.
     PortControlPoll();
+    static bool started = false;
+    if (!started) { started = true; start_desktop_services(); }
     PortOnlinePanelDraw();
+    updates::draw();
 #ifdef _WIN32
     lab::draw();
 #endif

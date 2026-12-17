@@ -35,7 +35,7 @@ ChooseCaptainsSceneV2::~ChooseCaptainsSceneV2()
     {
         delete mTicker;
     }
-    // PORT: the goalie labels live outside the package, which is freed after this.
+    // PORT: the stat labels live outside the package, which is freed after this.
     PortFEReleaseClones();
 }
 

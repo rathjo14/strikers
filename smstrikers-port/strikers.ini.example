@@ -184,8 +184,20 @@
 # Every stadium, team and cup mode available.
 # unlock_all = 1
 
-# Character roles, for local play: each captain and sidekick has five stats, each 1 to 5 and adding
-# up to 15. 0 puts every character back as the disc has it. Online, they always are.
+# Desktop checks for compatible releases on GitHub at startup. U opens
+# the release while a notice is visible. Set to 0 to skip the network check.
+# check_updates = 1
+
+# The Windows ZIP includes Match Lab. F8 opens it on the main menu.
+# Set to 0 to play locally without starting the bundled helper.
+# match_lab = 1
+
+# Save completed Grudge Matches and linked online games. Linked players
+# share results and replays. Set to 0 to disable recording and the helper.
+# match_history = 1
+
+# Character roles: each captain and sidekick has five stats, each 1 to 5 and adding
+# up to 15. 0 restores disc values offline. Online always uses the complete V6 stats.
 #                 Speed  Shooting  Passing  Skill  Strength
 #   Mario           3       3         3       3       3      all-rounder
 #   Luigi           3       2         3       5       2      dribbler
@@ -207,18 +219,6 @@
 # The captain screen shows the five stats as bars down the middle, the captain's in yellow over the
 # sidekick's in white.
 # character_roles = 0
-
-# Each team's goalie type when the game starts, for local play: standard, wall, acrobat, sweeper,
-# ironclad or launcher. On the captain screen, X changes a team's type while its sidekick is being
-# chosen. Online, both teams always have the standard goalie.
-#   standard  the disc's goalie
-#   wall      beaten less often and holds what it stops; tires quickly and is slow back up
-#   acrobat   quick, hard to chip; parries where the others catch, so more rebounds
-#   sweeper   comes out for loose balls, passes and charging strikers; more exposed to lobs
-#   ironclad  shrugs off Super Strikes and barely tires; stays on its line
-#   launcher  an ordinary shot-stopper with long, fast, early kicks
-# goalie_home = wall
-# goalie_away = sweeper
 
 [discord]
 # Your Discord status while Discord's desktop app runs: in the menus, or a match's mode, cup round,

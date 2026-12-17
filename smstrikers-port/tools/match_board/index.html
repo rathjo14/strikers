@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strikers match lab</title>
+<meta name="claude:search" content="An analytics board for batches of computer-against-computer test matches of a football game. Pick a version of the game, see how every captain and sidekick team did against everyone, set any team against any other, and open a single match to see its shots, passes, tackles and saves on a pitch map with a play-by-play list. A sports stats dashboard with league tables, head-to-head tables and a match viewer.">
+<style>
+/* Layout: one top bar (versions, sections), then a single column of panels; tables scroll sideways inside their own panel. */
+:root {
+  --bg: #f5f6f4; --panel: #ffffff; --ink: #191c1a; --ink2: #5d655f; --line: #e3e6e2; --line2: #c3c9c3;
+  --accent: #1c6a44; --accent-ink: #ffffff; --wash: #eaf2ec;
+  --pos: #257de0; --neg: #dc3c3d;
+  /* A captain's colour on the pitch map. Every pair of the light eight passes the palette checks; the page itself
+     checks the two on show (kitsClash) and draws the away side in --strip when they are too alike. */
+  --strip: #191c1a; --c-mario: #cc033b; --c-luigi: #016a0b; --c-peach: #fa10b7; --c-daisy: #e96d06; --c-wario: #ceb709; --c-waluigi: #8158fe; --c-yoshi: #1ad2ba; --c-donkeykong: #2399e1;
+  --good: #0a8f2a; --bad: #dc3c3d; --mid: #7d857f;
+  --pitch: #161a1f; --pitch-line: #3a434d; --pitch-ink: #aab3bd; --perfect: #a5ee92; --power: #ff9d3c;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d100e; --panel: #171a18; --ink: #eef0ed; --ink2: #9aa29c; --line: #2a2f2b; --line2: #454b46;
+    --accent: #55b985; --accent-ink: #0b0b0b; --wash: #1c2a22;
+    --pos: #338ced; --neg: #eb6263;
+    --strip: #eef0ed; --c-mario: #d4033e; --c-luigi: #3bb86a; --c-peach: #dd74b2; --c-daisy: #d0640d; --c-wario: #bc9a00; --c-waluigi: #944cc9; --c-yoshi: #029077; --c-donkeykong: #36a2ff;
+    --good: #0aac23; --bad: #eb6263; --mid: #8b938d;
+    --pitch: #161a1f; --pitch-line: #3a434d; --pitch-ink: #aab3bd; --perfect: #a5ee92; --power: #ff9d3c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d100e; --panel: #171a18; --ink: #eef0ed; --ink2: #9aa29c; --line: #2a2f2b; --line2: #454b46;
+  --accent: #55b985; --accent-ink: #0b0b0b; --wash: #1c2a22;
+  --pos: #338ced; --neg: #eb6263;
+  --strip: #eef0ed; --c-mario: #d4033e; --c-luigi: #3bb86a; --c-peach: #dd74b2; --c-daisy: #d0640d; --c-wario: #bc9a00; --c-waluigi: #944cc9; --c-yoshi: #029077; --c-donkeykong: #36a2ff;
+  --good: #0aac23; --bad: #eb6263; --mid: #8b938d;
+  --pitch: #161a1f; --pitch-line: #3a434d; --pitch-ink: #aab3bd; --perfect: #a5ee92; --power: #ff9d3c;
+  color-scheme: dark;
+}
+/* The pitch is dark in either theme (a green one hid Luigi's and Yoshi's sides), so what is drawn on it wears the dark set of
+   captain colours whatever the page's theme. Of that set's 28 pairings four are too alike; kitsClash catches them. */
+.onpitch { --strip: #eef0ed; --c-mario: #d4033e; --c-luigi: #3bb86a; --c-peach: #dd74b2; --c-daisy: #d0640d; --c-wario: #bc9a00; --c-waluigi: #944cc9; --c-yoshi: #029077; --c-donkeykong: #36a2ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); }
+a { color: var(--accent); }
+button, select, input { font: inherit; color: inherit; }
+.top { background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; position: sticky; top: 0; z-index: 5; }
+.top h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+.top nav { display: flex; gap: 4px; flex-wrap: wrap; }
+.top nav a { text-decoration: none; color: var(--ink2); padding: 6px 12px; border-radius: 6px; font-weight: 600; }
+.top nav a:hover { background: var(--wash); color: var(--ink); }
+.top nav a.on { background: var(--accent); color: var(--accent-ink); }
+select { background: var(--panel); border: 1px solid var(--line2); border-radius: 6px; padding: 5px 8px; max-width: 100%; }
+main { max-width: 1280px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.panel h2 { font-size: 15px; margin: 0 0 4px; text-wrap: balance; }
+.panel h3 { font-size: 13px; margin: 14px 0 6px; color: var(--ink2); font-weight: 600; }
+.sub { color: var(--ink2); margin: 0 0 12px; max-width: 75ch; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; padding: 5px 11px; cursor: pointer; color: var(--ink2); border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: var(--wash); color: var(--ink); font-weight: 600; }
+.seg button:hover { color: var(--ink); }
+button:focus-visible, a:focus-visible, select:focus-visible, tr:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 3px 11px; cursor: pointer; color: var(--ink2); }
+.chip.on { background: var(--wash); color: var(--ink); border-color: var(--accent); font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th { color: var(--ink2); font-weight: 600; font-size: 12px; vertical-align: bottom; background: var(--panel); }
+th[data-sort] { cursor: pointer; }
+th[data-sort]:hover { color: var(--ink); }
+th.sorted { color: var(--ink); }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--panel); }
+tr.go { cursor: pointer; }
+tr.go:hover td { background: var(--wash); }
+td small, .dim { color: var(--ink2); }
+td small { margin-left: 5px; font-size: 11.5px; }
+.bar { display: inline-block; width: 86px; height: 8px; position: relative; vertical-align: middle; margin-right: 8px; background: linear-gradient(var(--line2), var(--line2)) center / 1px 100% no-repeat; }
+.bar i { position: absolute; top: 1px; height: 6px; border-radius: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.tile b { display: block; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+.tile span { color: var(--ink2); font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.card.cur { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.card h3 { margin: 0 0 2px; color: var(--ink); font-size: 14px; }
+.card p { margin: 4px 0 0; color: var(--ink2); }
+.res { display: inline-block; min-width: 54px; text-align: center; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line2); font-size: 12px; text-decoration: none; color: var(--ink); margin: 1px; }
+.res b { margin-right: 4px; }
+.res.W b { color: var(--good); } .res.L b { color: var(--bad); } .res.D b { color: var(--mid); }
+.res.W { border-color: var(--good); } .res.L { border-color: var(--bad); }
+.res:hover { background: var(--wash); }
+.grid8 td, .grid8 th { text-align: center; padding: 5px 6px; }
+.grid8 td:first-child, .grid8 th:first-child { text-align: left; }
+.pips { display: inline-flex; gap: 2px; vertical-align: middle; }
+.pips i { width: 7px; height: 7px; border-radius: 2px; background: var(--line2); }
+.pips i.f { background: var(--accent); }
+.statline { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink2); font-size: 12.5px; }
+.ico { display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -0.22em; margin-right: 4px; flex: none; }
+.ico + .ico { margin-left: -1px; }
+.tok .halo { display: none; }
+.tok.s2 .halo, .tok.s3 .halo { display: inline; }
+.tok.s1 { opacity: 0.4; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: baseline; }
+.score { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.score span { font-size: 16px; font-weight: 600; }
+.gamegrid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .gamegrid { grid-template-columns: minmax(0, 1fr); } }
+.pitch { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--pitch); border: 1px solid var(--line2); cursor: crosshair; }
+.mk { pointer-events: none; }
+.transport { margin: 6px 0 2px; gap: 8px 12px; }
+.now { min-height: 1.6em; margin-top: 6px; font-size: 13px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn { display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 6px 14px; cursor: pointer; min-width: 88px; justify-content: center; }
+.chip:disabled { opacity: 0.45; cursor: default; }
+#strip { touch-action: pan-y; cursor: ew-resize; user-select: none; }
+#strip svg { width: 100%; height: auto; display: block; border-radius: 6px; }
+.plays { max-height: 560px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; position: relative; }
+.plays div { padding: 4px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; cursor: pointer; }
+.plays div.later { opacity: .42; }
+.plays div.cur { box-shadow: inset 3px 0 0 var(--accent); background: var(--wash); }
+.plays div:hover, .plays div.hot { background: var(--wash); }
+.plays div time { color: var(--ink2); font-variant-numeric: tabular-nums; min-width: 34px; }
+.plays div.goal { font-weight: 700; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink2); font-size: 12px; margin-top: 8px; }
+.legend svg { vertical-align: -5px; margin-right: 5px; background: var(--pitch); border-radius: 4px; }
+.key { margin-top: 6px; }
+.key summary { cursor: pointer; color: var(--ink2); font-size: 12px; }
+.key .legend { margin-top: 4px; }
+#tip { position: fixed; z-index: 20; pointer-events: none; background: var(--ink); color: var(--panel); padding: 6px 9px; border-radius: 6px; font-size: 12.5px; max-width: 340px; display: none; }
+#tip div { opacity: 0.72; padding: 1px 0; }
+#tip div.first { opacity: 1; font-weight: 600; }
+#tip div.more { font-size: 11.5px; }
+#tip b { font-variant-numeric: tabular-nums; margin-right: 3px; }
+#tip .dot { box-shadow: 0 0 0 1px var(--panel); }
+.empty { color: var(--ink2); padding: 30px 0; text-align: center; }
+.note { color: var(--ink2); font-size: 12.5px; margin: 10px 0 0; max-width: 85ch; }
+.mark { color: var(--accent); font-weight: 700; }
+.spark { vertical-align: middle; }
+.history { width: 100%; max-width: 1060px; margin: 18px auto; }
+.history > .dim { font-size: 12px; letter-spacing: .12em; font-weight: 700; }
+.history > h2 { font-size: 32px; margin: 4px 0; letter-spacing: -.03em; }
+.fixture { display: grid; grid-template-columns: 1fr 1.3fr auto 1.3fr 1fr; gap: 18px; align-items: center; margin-top: 12px; text-decoration: none; color: var(--ink); }
+.fixture:hover { background: var(--wash); border-color: var(--accent); }
+.fixture .dim { font-size: 13px; font-weight: 400; margin-top: 3px; }
+.fixture .club { font-weight: 600; font-size: 16px; }
+.fixture .when + .club { text-align: right; }
+.fixture b { font-size: 26px; font-variant-numeric: tabular-nums; text-align: center; }
+.fixture > span { color: var(--accent); text-align: right; font-weight: 600; }
+.tag { padding: 10px 16px; font-size: 13px; }
+.tag label, .nickname input, .history label { max-width: 100%; }
+.tag select, .history select { max-width: min(220px, 100%); }
+.nickname input { border-radius: 6px; background: var(--panel); border: 1px solid var(--line2); padding: 6px 9px; }
+.manage { margin-bottom: 16px; }
+.manage summary { cursor: pointer; color: var(--accent); margin-bottom: 10px; }
+.history .favorites { margin-bottom: 0; font-weight: 600; }
+.history .club, .history h3 { overflow-wrap: anywhere; }
+:root, .onpitch { --c-superteam: #788ca6; }
+@media (max-width: 900px) {
+  .fixture { grid-template-columns: 1fr auto 1fr; gap: 10px; }
+  .fixture .when { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .fixture > span { grid-column: 1 / -1; text-align: center; }
+  .fixture .club { font-size: 14px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Strikers match lab</h1>
+  <nav id="nav"></nav>
+</header>
+<main id="view"><p class="empty">Loading the matches…</p></main>
+<div id="tip" role="status"></div>
+<script>
+window.BOARD = { raw: {}, playsBy: {}, tracksBy: {},
+  index(o) { this.idx = o; },
+  matches(label, rows) { this.raw[label] = rows; },
+  plays(label, n, o) { (this.playsBy[label] = this.playsBy[label] || {})[n] = o; },
+  tracks(label, n, o) { (this.tracksBy[label] = this.tracksBy[label] || {})[n] = o; } };
+</script>
+<script src="data/index.js"></script>
+<script>
+(function () {
+"use strict";
+const B = window.BOARD, view = document.getElementById("view"), tip = document.getElementById("tip");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+if (!B.idx) { view.innerHTML = '<p class="empty">No matches were found beside this page. Run <code>match_stats.py board</code> to write them.</p>'; return; }
+
+const I = B.idx, F = {}, NF = I.fields.length;
+I.fields.forEach((k, i) => F[k] = i);
+const personal = Array.isArray(I.history);
+const combos = [];
+I.captains.forEach(c => I.sidekicks.forEach(s => combos.push([c, s])));
+if (personal) combos.push(["superteam", "superteam"]);
+const nm = k => I.names[k] || k;
+const comboName = i => combos[i][0] === "superteam" ? "Super Team" : nm(combos[i][0]) + " + " + nm(combos[i][1]);
+// A small picture for each character: drawings of our own in a 24 by 24 box, not the game's art. A captain's wears its
+// colour, a sidekick's has none; on a match page both wear their side's.
+const GLYPH = {
+  mario: '<path fill-rule="evenodd" d="M4 14.5a7.5 7.5 0 0 1 15 0zM12.6 8.8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/><path d="M3.2 15.7h18a1.3 1.3 0 0 1 0 2.6h-18z"/>',
+  luigi: '<path fill-rule="evenodd" d="M5.5 14.5V10a6 6 0 0 1 12 0v4.5zM11.5 7.2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/><path d="M3.2 15.7h18a1.3 1.3 0 0 1 0 2.6h-18z"/>',
+  peach: '<path d="M3.3 7.8l4.6 4.1L12 4.8l4.1 7.1 4.6-4.1-1.7 9.4H5z"/><path d="M5 18.5h14v2H5z"/>',
+  daisy: '<circle cx="12" cy="12" r="2.3"/>' + [0, 60, 120, 180, 240, 300].map(a => '<ellipse cx="12" cy="5.6" rx="2.4" ry="3.3" transform="rotate(' + a + ' 12 12)"/>').join(""),
+  wario: '<path d="M2.8 8.6l4.4 7.4 4.8-6.6 4.8 6.6 4.4-7.4" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="miter"/>',
+  waluigi: '<path d="M12 11C10 16.6 4.2 17.2 2.6 7.4c2.6 5 6.2 5.2 9.4 3.6zM12 11c2 5.6 7.8 6.2 9.4-3.6-2.6 5-6.2 5.2-9.4 3.6z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
+  yoshi: '<path fill-rule="evenodd" d="M12 3c3.7 0 6.6 5.4 6.6 9.9a6.6 6.6 0 0 1-13.2 0C5.4 8.4 8.3 3 12 3zM9.4 8.4a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM14.7 11.8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9.9 15a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
+  donkeykong: '<path fill-rule="evenodd" d="M7.2 3.5h9.6c1.9 2.6 2.7 5.3 2.7 8.5s-.8 5.9-2.7 8.5H7.2C5.3 17.9 4.5 15.2 4.5 12s.8-5.9 2.7-8.5zM5.9 7.7h12.2v1.7H5.9zM5.9 14.6h12.2v1.7H5.9z"/>',
+  toad: '<path fill-rule="evenodd" d="M3.2 12.8C3.2 7.9 7.1 4 12 4s8.8 3.9 8.8 8.8c0 .9-.7 1.4-1.6 1.4H4.8c-.9 0-1.6-.5-1.6-1.4zM12 6.2a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zM6.9 9.9a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8zM17.1 9.9a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8z"/><path d="M8.6 15.5h6.8v2.3a2.6 2.6 0 0 1-2.6 2.6h-1.6a2.6 2.6 0 0 1-2.6-2.6z"/>',
+  koopa: '<ellipse cx="12" cy="12.5" rx="8" ry="6.6" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M12 9.3l2.9 1.6v3.2L12 15.7l-2.9-1.6v-3.2z"/><path d="M12 9.3V6.4M14.9 10.9l3.7-1.8M14.9 14.1l3.7 1.8M12 15.7v2.9M9.1 14.1l-3.7 1.8M9.1 10.9L5.4 9.1" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  hammerbro: '<path d="M12.2 2.8l9 9-3.8 3.8-9-9z"/><path d="M12.9 11.1l-8.3 8.3" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round"/>',
+  birdo: '<path d="M10.6 12L3.4 7.2a.6.6 0 0 0-.9.5v8.6a.6.6 0 0 0 .9.5zM13.4 12l7.2-4.8a.6.6 0 0 1 .9.5v8.6a.6.6 0 0 1-.9.5z"/><circle cx="12" cy="12" r="2.4"/>',
+  goalie: '<path d="M3 19.5v-14h18v14h-2.5V8H5.5v11.5z"/><circle cx="12" cy="15.6" r="2.5"/>' };
+const ico = (k, c) => GLYPH[k] ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" style="color:' + (c || (I.captains.includes(k) ? "var(--c-" + k + ")" : "var(--ink2)")) + '">' + GLYPH[k] + "</svg>" : "";
+const named = k => ico(k) + esc(nm(k));
+const comboHtml = i => ico(combos[i][0]) + ico(combos[i][1]) + esc(comboName(i));
+const groupHtml = (how, key) => how === "team" ? comboHtml(key) : named(key);
+const versions = I.versions, vBy = {};
+versions.forEach(v => vBy[v.label] = v);
+
+// ---- what is being looked at ----
+// The page opens on the latest version, set against the one before it.
+const older = label => { const i = versions.findIndex(v => v.label === label); return i > 0 ? versions[i - 1].label : ""; };
+const state = { cur: personal ? "local" : versions[versions.length - 1].label, cmp: "", cmpChosen: false,
+  teamGroup: "team", teamSet: "Results", teamSort: "win", teamDir: -1, playerSet: "With the ball",
+  verGroup: "captain", verMetric: "win", kinds: { goal: 1, shot: 1, pass: 1, tackle: 1, lost: 1, save: 0, deke: 0, touch: 0 }, side: -1, slice: -1, speed: 1 };
+// What the small change figures are measured from: the version before the one on show, unless one was chosen.
+function pickCmp() { if (!state.cmpChosen || state.cmp === state.cur) { state.cmp = older(state.cur); state.cmpChosen = false; } }
+pickCmp();
+
+// ---- loading ----
+const pending = {};
+function loadScript(src) {
+  return pending[src] || (pending[src] = new Promise((done, fail) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = done; s.onerror = () => fail(new Error("Could not load " + src));
+    document.head.appendChild(s);
+  }));
+}
+function need(label) {
+  const v = vBy[label];
+  if (v.sides) return Promise.resolve(v);
+  return loadScript("data/" + label + "/matches.js").then(() => { prep(v, B.raw[label]); return v; });
+}
+function needPlays(label, index) {
+  const n = Math.floor(index / I.playsAFile);
+  return loadScript("data/" + label + "/plays-" + String(n).padStart(2, "0") + ".js").then(() => (B.playsBy[label][n] || {})[index] || []);
+}
+// Where the ball and the ten players were through a match, for versions that recorded it: text (base64 of gzip) to
+// numbers. The layout is pack_track() in match_stats.py: change both together.
+function unpack(text) {
+  if (typeof DecompressionStream !== "function") return Promise.resolve(null);
+  const raw = atob(text), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer().then(b => new Uint8Array(b));
+}
+function readTrack(bytes) {
+  if (!bytes || bytes.length < 6 || bytes[0] !== 1) return null;
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), T = { step: bytes[1], n: data.getUint16(2, true), m: data.getUint16(4, true) };
+  if (bytes.length !== 6 + T.n * 8 + T.m * 50 || T.n < 2 || T.m < 1) return null;
+  let at = 6;
+  const changes = (count, scale) => { const out = new Float32Array(count); let v = 0; for (let i = 0; i < count; i++, at += 2) { v += data.getInt16(at, true); out[i] = v / scale; } return out; };
+  const plain = (count, scale) => { const out = new Float32Array(count); for (let i = 0; i < count; i++, at++) out[i] = bytes[at] / scale; return out; };
+  T.t = changes(T.n, 1); T.owner = plain(T.n, 1); T.bx = changes(T.n, 20); T.by = changes(T.n, 20); T.bz = plain(T.n, 8);
+  T.px = []; T.py = []; T.st = [];
+  for (let p = 0; p < 10; p++) { T.px.push(changes(T.m, 10)); T.py.push(changes(T.m, 10)); }
+  for (let p = 0; p < 10; p++) T.st.push(plain(T.m, 1));
+  return T;
+}
+function needTrack(v, index) {
+  if (!v.tracked) return Promise.resolve(null);
+  const n = Math.floor(index / I.playsAFile);
+  return loadScript("data/" + v.label + "/tracks-" + String(n).padStart(2, "0") + ".js")
+    .then(() => { const text = ((B.tracksBy[v.label] || {})[n] || {})[index]; return text ? unpack(text).then(readTrack) : null; })
+    .catch(() => null);
+}
+function prep(v, rows) {
+  v.games = rows.map(r => ({ i: r[0], week: r[1], seed: r[2], home: r[3], away: r[4], s0: r[5], s1: r[6], time: r[7], ot: r[8],
+    capped: r[9], attack0: r[10], gx: r[11], sy: r[12], P: r[13], netWidth: r[14], netHeight: r[15], netDepth: r[16], local: r[17] }));
+  v.byIndex = {}; v.sides = []; v.players = [];
+  for (const g of v.games) {
+    v.byIndex[g.i] = g;
+    for (const side of [0, 1]) {
+      const s = new Float64Array(NF);
+      for (let p = 0; p < 4; p++) { const row = g.P[side * 5 + p]; for (let k = 0; k < NF; k++) s[k] += row[k]; }
+      const keeper = g.P[side * 5 + 4];
+      for (const k of ["saves", "catches", "faced", "conceded"]) s[F[k]] += keeper[F[k]];
+      const gf = side ? g.s1 : g.s0, ga = side ? g.s0 : g.s1, team = side ? g.away : g.home, opp = side ? g.home : g.away;
+      v.sides.push({ g, side, team, opp, gf, ga, pts: gf > ga ? 1 : gf === ga ? 0.5 : 0, s });
+      for (let p = 0; p < 4; p++) v.players.push({ g, side, slot: p, cls: combos[team][p ? 1 : 0], captain: p === 0, s: g.P[side * 5 + p] });
+    }
+    const n = v.sides.length;
+    v.sides[n - 1].other = v.sides[n - 2]; v.sides[n - 2].other = v.sides[n - 1];
+  }
+}
+
+// ---- adding up ----
+function agg(list) {
+  const g = { n: 0, w: 0, d: 0, l: 0, pts: 0, p2: 0, gf: 0, ga: 0, s: new Float64Array(NF) };
+  for (const r of list) {
+    g.n++;
+    if (r.pts !== undefined) { g.pts += r.pts; g.p2 += r.pts * r.pts; if (r.pts === 1) g.w++; else if (r.pts === 0) g.l++; else g.d++; g.gf += r.gf; g.ga += r.ga; }
+    for (let k = 0; k < NF; k++) g.s[k] += r.s[k];
+  }
+  return g;
+}
+const S = (g, k) => g.s[F[k]];
+const per = k => g => g.n ? S(g, k) / g.n : NaN;
+const sum = (g, keys) => keys.reduce((t, k) => t + S(g, k), 0);
+const pct = (a, b) => g => sum(g, b) ? 100 * sum(g, a) / sum(g, b) : NaN;
+const SHOTS = ["sh_goal", "sh_saved", "sh_post", "sh_blocked", "sh_off"];
+const winErr = g => { if (g.n < 2) return 0; const m = g.pts / g.n; return 100 * Math.sqrt(Math.max(0, g.p2 / g.n - m * m) / (g.n - 1)); };
+
+// Every measure: h the heading, t what it means, f its value for a group, d decimals, u unit.
+const M = {
+  win: { h: "Win rate", t: "Wins, with a draw counted as half a win", f: g => g.n ? 100 * g.pts / g.n : NaN, d: 0, u: "%", team: 1 },
+  gf: { h: "Goals for", f: g => g.gf / g.n, d: 2, team: 1 },
+  ga: { h: "Goals against", f: g => g.ga / g.n, d: 2, team: 1 },
+  gd: { h: "Goal difference", f: g => (g.gf - g.ga) / g.n, d: 2, sign: 1, team: 1 },
+  goals: { h: "Goals", f: per("goals"), d: 2 },
+  assists: { h: "Assists", f: per("assists"), d: 2 },
+  shots: { h: "Shots", f: per("shots"), d: 1 },
+  xg: { h: "Expected goals", t: "The chances the game gave these shots of beating the goalie, added up", f: per("chance"), d: 2 },
+  cps: { h: "Chance a shot", t: "The average chance the game gave a shot of beating the goalie", f: pct(["chance"], ["shots"]), d: 1, u: "%" },
+  conv: { h: "Scored a shot", t: "Goals for every shot taken", f: pct(["goals"], ["shots"]), d: 1, u: "%" },
+  ont: { h: "On target", t: "Shots that scored or were saved", f: pct(["sh_goal", "sh_saved"], SHOTS), d: 0, u: "%" },
+  sdist: { h: "Shot distance", t: "How far from goal the average shot was taken (the pitch is about 41 long)", f: g => sum(g, SHOTS) ? S(g, "sh_dist") / sum(g, SHOTS) : NaN, d: 1 },
+  wu: { h: "Wind-ups", t: "Shots the computer began to charge (counted from the fifth version on)", f: g => S(g, "wu") ? S(g, "wu") / g.n : NaN, d: 2 },
+  wus: { h: "Became a shot", t: "Wind-ups that ended in the shot", f: pct(["wu_shot"], ["wu"]), d: 0, u: "%" },
+  wub: { h: "Wind-ups broken", t: "Wind-ups a tackle ended: the player was floored or lost the ball", f: pct(["wu_broken"], ["wu"]), d: 0, u: "%" },
+  poss: { h: "Possession", t: "Seconds with the ball at a player's feet", f: per("possession"), d: 0, u: "s" },
+  pass: { h: "Passes", f: per("passes_all"), d: 1 },
+  comp: { h: "Completed", t: "Passes that a team-mate touched next", f: pct(["pa_done"], ["pa_done", "pa_lost"]), d: 0, u: "%" },
+  lob: { h: "Lobbed", t: "Passes played in the air, over the players in the way", f: pct(["pa_lob"], ["pa_done", "pa_lost"]), d: 0, u: "%" },
+  key: { h: "Key passes", t: "Passes whose receiver went on to shoot", f: per("pa_key"), d: 2 },
+  perf: { h: "Perfect passes", f: per("perfect_passes"), d: 2 },
+  plen: { h: "Pass length", f: g => sum(g, ["pa_done", "pa_lost"]) ? S(g, "pa_len") / sum(g, ["pa_done", "pa_lost"]) : NaN, d: 1 },
+  touch: { h: "Touches", t: "Times a player took the ball", f: per("touches"), d: 1 },
+  tk: { h: "Tackles", t: "Body checks and slides begun", f: per("tk_tries"), d: 1 },
+  tkl: { h: "Landed", t: "Tackles that knocked someone down", f: pct(["tk_landed"], ["tk_tries"]), d: 0, u: "%" },
+  tkw: { h: "Won the ball", t: "Tackles that floored the player with the ball and got it", f: per("tk_won"), d: 2 },
+  rid: { h: "Bounced off", t: "Own tackles that a stronger carrier rode or a more skilful one's deke beat", f: per("tk_ridden"), d: 2 },
+  rode: { h: "Rode a tackle", t: "Tackles shrugged off while carrying the ball (Strength)", f: per("shrugs"), d: 2 },
+  dodge: { h: "Dodged a tackle", t: "Tackles beaten with a deke (Skill)", f: per("dodges"), d: 2 },
+  fl: { h: "Floored", t: "Times knocked down", f: per("knocked_down"), d: 1 },
+  down: { h: "Time down", t: "Seconds spent on the ground", f: per("t_down"), d: 1, u: "s" },
+  lost: { h: "Ball lost", t: "The ball going to the other team from a player's feet", f: g => g.n ? (S(g, "lost_tackle") + S(g, "lost_other")) / g.n : NaN, d: 1 },
+  won: { h: "Ball won back", t: "First touches after the other team had the ball", f: per("won"), d: 1 },
+  icpt: { h: "Interceptions", f: per("intercepts"), d: 2 },
+  dk: { h: "Dekes", f: per("dekes"), d: 1 },
+  dks: { h: "Dekes that came off", f: pct(["deke_boosts"], ["dekes"]), d: 0, u: "%" },
+  foul: { h: "Fouls", t: "Knocking down a player who does not have the ball", f: per("fouls"), d: 1 },
+  run: { h: "Distance run", f: per("distance"), d: 0 },
+  att: { h: "Time in attack", t: "Share of the match spent in the attacking third", f: pct(["t_att"], ["t_def", "t_mid", "t_att"]), d: 0, u: "%" },
+  sv: { h: "Shots saved", t: "The goalie's share of shots on target", f: g => S(g, "faced") ? 100 * (1 - S(g, "conceded") / S(g, "faced")) : NaN, d: 0, u: "%", team: 1 },
+};
+const SETS = {
+  team: { "Results": ["gf", "ga", "gd", "shots", "xg", "poss"], "Shooting": ["shots", "xg", "cps", "conv", "ont", "sdist", "wu", "wus", "wub"],
+    "Passing": ["poss", "pass", "comp", "lob", "key", "perf", "plen"], "Tackling": ["tk", "tkl", "tkw", "rid", "rode", "dodge", "fl", "down"],
+    "Ball and body": ["lost", "won", "icpt", "dk", "dks", "foul", "run", "att", "sv"] },
+  player: { "With the ball": ["goals", "assists", "shots", "cps", "conv", "wu", "wub", "pass", "comp", "key", "perf", "touch", "dk", "dks"],
+    "Without it": ["tk", "tkl", "tkw", "rid", "rode", "dodge", "fl", "down", "lost", "won", "foul", "run", "att"] },
+};
+const fmt = (v, m) => !isFinite(v) ? "–" : (m.sign && v > 0 ? "+" : "") + v.toFixed(m.d) + (m.u || "");
+const delta = (a, b, m) => !isFinite(a) || !isFinite(b) ? "" : "<small>" + (b - a >= 0 ? "+" : "−") + Math.abs(b - a).toFixed(m.d) + "</small>";
+
+function groupSides(v, how) {
+  const out = new Map();
+  for (const r of v.sides) {
+    const key = how === "team" ? r.team : how === "captain" ? combos[r.team][0] : combos[r.team][1];
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push(r);
+  }
+  return out;
+}
+function groupPlayers(v, captain) {
+  const out = new Map();
+  for (const r of v.players) if (r.captain === captain) { if (!out.has(r.cls)) out.set(r.cls, []); out.get(r.cls).push(r); }
+  return out;
+}
+const groupName = (how, key) => how === "team" ? comboName(key) : nm(key);
+const pips = n => '<span class="pips" title="' + n + ' of 5">' + [1, 2, 3, 4, 5].map(i => '<i class="' + (i <= n ? "f" : "") + '"></i>').join("") + "</span>";
+const winBar = w => { const x = Math.max(0, Math.min(100, w)); const left = Math.min(50, x), width = Math.abs(x - 50);
+  return '<span class="bar"><i style="left:' + left + "%;width:" + width + "%;background:var(" + (x >= 50 ? "--pos" : "--neg") + ')"></i></span>'; };
+const seg = (name, options, on) => '<span class="seg" role="group">' + options.map(o => '<button data-set="' + name + '" data-v="' + esc(o[0]) + '" class="' + (String(o[0]) === String(on) ? "on" : "") + '">' + esc(o[1]) + "</button>").join("") + "</span>";
+const vsHash = (a, b) => "#vs-" + a[0] + "-" + a[1] + "-" + b[0] + "-" + b[1];
+const teamHash = i => vsHash(combos[i], ["any", "any"]);
+
+// ---- the sections ----
+function header() {
+  const hash = location.hash.slice(1) || (personal ? "history" : "teams");
+  const tabs = personal ? [["history", "My matches"], ...(liveProfiles ? [["careers","Careers"]] : [])] : [["versions", "Versions"], ["teams", "Teams"], ["players", "Players"], ["vs-any-any-any-any", "Head to head"]];
+  document.getElementById("nav").innerHTML = tabs.map(t => '<a href="#' + t[0] + '" class="' + (hash.split("-")[0] === t[0].split("-")[0] ? "on" : "") + '">' + t[1] + "</a>").join("")
+    + (hash.startsWith("game-") ? '<a class="on" href="#' + hash + '">Match</a>' : "");
+}
+// Which version a section shows: the latest first. Beside it, the version its small change figures are measured from.
+function versionPick() {
+  if (versions.length < 2) return "";
+  return '<div class="row"><span class="dim">Version</span>' + seg("cur", versions.slice().reverse().map(v => [v.label, v.title]), state.cur)
+    + '<label class="dim" for="cmp">Compare against</label><select id="cmp" data-select="cmp"><option value="">nothing</option>'
+    + versions.filter(v => v.label !== state.cur).reverse().map(v => '<option value="' + esc(v.label) + '"' + (v.label === state.cmp ? " selected" : "") + ">" + esc(v.title) + "</option>").join("") + "</select></div>";
+}
+
+function versionCard(v) {
+  return '<div class="card' + (v.label === state.cur ? " cur" : "") + '"><h3>' + esc(v.title) + "</h3><div class=\"dim\">" + esc(v.created) + " · " + v.matches + " matches, " + v.perTeam + " a team"
+    + (v.commit ? " · built from " + esc(v.commit) + (v.dirty ? " plus changes not yet committed" : "") : "") + "</div>"
+    + (v.note ? "<p>" + esc(v.note) + "</p>" : "") + "<p>" + esc(v.rules) + (v.settings ? " · " + esc(v.settings) : "") + "</p>"
+    + '<p><a href="#teams" data-set="cur" data-v="' + esc(v.label) + '">Its teams</a> · <a href="#players" data-set="cur" data-v="' + esc(v.label) + '">its players</a></p></div>';
+}
+
+// ---- how level a version is ----
+// The weights that best turn each row into its y, each then measured from their average: every character's points add up to the
+// same total, so only the differences between stats can be told.
+function fitted(rows, ys) {
+  const n = rows[0].length, m = [];
+  for (let i = 0; i < n; i++) {
+    m.push([]);
+    for (let j = 0; j < n; j++) m[i].push(rows.reduce((t, r) => t + r[i] * r[j], 0) + (i === j ? 1e-6 : 0));
+    m[i].push(rows.reduce((t, r, k) => t + r[i] * ys[k], 0));
+  }
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let k = i + 1; k < n; k++) if (Math.abs(m[k][i]) > Math.abs(m[p][i])) p = k;
+    [m[i], m[p]] = [m[p], m[i]];
+    for (let k = 0; k < n; k++) if (k !== i) { const f = m[k][i] / m[i][i]; for (let j = i; j <= n; j++) m[k][j] -= f * m[i][j]; }
+  }
+  const out = m.map((r, i) => r[n] / r[i]), mean = out.reduce((a, b) => a + b, 0) / n;
+  return out.map(x => x - mean);
+}
+function level() {
+  const win = g => 100 * g.pts / g.n;
+  const pooled = (v, how) => { const out = new Map(); groupSides(v, how).forEach((list, k) => out.set(k, agg(list))); return out; };
+  const by = versions.map(v => ({ team: pooled(v, "team"), captain: pooled(v, "captain"), sidekick: pooled(v, "sidekick") }));
+  const plain = v => Object.keys(v.stats).every(c => v.stats[c].every(x => x === 3));
+  const base = versions.findIndex(plain);
+  const ends = (groups, how) => { const list = [...groups].map(([k, g]) => [groupName(how, k), win(g)]).sort((a, b) => b[1] - a[1]);
+    return esc(list[0][0]) + " " + list[0][1].toFixed(0) + "% · " + esc(list[list.length - 1][0]) + " " + list[list.length - 1][1].toFixed(0) + "%"; };
+  let luck = 0;
+  const spread = by.map(b => { const w = [...b.team.values()].map(win), mean = w.reduce((a, x) => a + x, 0) / w.length;
+    luck = Math.sqrt([...b.team.values()].reduce((t, g) => t + winErr(g) ** 2, 0) / w.length);
+    return Math.sqrt(w.reduce((t, x) => t + (x - mean) ** 2, 0) / w.length); });
+  const worth = versions.map((v, i) => {
+    if (base < 0 || i === base || plain(v)) return null;
+    const rows = [], ys = [];
+    combos.forEach(([c, s], t) => { const a = by[base].team.get(t), b = by[i].team.get(t);
+      if (!a || !b || !v.stats[c] || !v.stats[s]) return;
+      rows.push(I.statNames.map((_, k) => v.stats[c][k] - 3 + 3 * (v.stats[s][k] - 3))); ys.push(win(b) - win(a)); });
+    return rows.length > 8 ? fitted(rows, ys) : null; });
+  const row = (name, cells) => "<tr><td>" + name + "</td>" + cells.map(c => "<td>" + c + "</td>").join("") + "</tr>";
+  const signed = x => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1);
+  let s = '<section class="panel"><h2>How level each version is</h2><p class="sub">A level game keeps every captain and every sidekick near 50% and leaves the 32 teams spread no wider than luck. Which team beats which is another matter: see Head to head.</p>'
+    + '<div class="scroll"><table><thead><tr><th></th>' + versions.map(v => "<th>" + esc(v.title) + "</th>").join("") + "</tr></thead><tbody>"
+    + row("Spread of the 32 teams' win rates", spread.map(x => x.toFixed(1) + " points"))
+    + row("Captains, best and worst", by.map(b => ends(b.captain, "x")))
+    + row("Sidekicks, best and worst", by.map(b => ends(b.sidekick, "x")))
+    + row("Teams, best and worst", by.map(b => ends(b.team, "team")));
+  if (worth.some(Boolean)) I.statNames.forEach((name, k) => { s += row("A point of " + esc(name.charAt(0).toUpperCase() + name.slice(1)), worth.map(w => w ? signed(w[k]) : "–")); });
+  s += '</tbody></table></div><p class="note">The spread is the standard deviation of the 32 win rates; luck alone spreads 32 level teams by about ' + luck.toFixed(1) + " points."
+    + (worth.some(Boolean) ? " A point of a stat is what one more point of it on one fielder did to a team's win rate, set against a point of the average stat and measured from " + esc(versions[base].title)
+      + ": every character has the same total, so a stat above nothing is one worth choosing and a stat below is one worth giving up. Level stats are all near nothing. These are fitted over 32 teams and good to about a point either way." : "") + "</p></section>";
+  return s;
+}
+
+function viewVersions() {
+  return Promise.all(versions.map(v => need(v.label))).then(() => {
+    const how = state.verGroup, m = M[state.verMetric];
+    const player = how === "captainAlone" || how === "sidekickAlone";
+    const keys = how === "team" ? combos.map((c, i) => i) : how === "captain" || how === "captainAlone" ? I.captains : I.sidekicks;
+    const per = versions.map(v => { const groups = player ? groupPlayers(v, how === "captainAlone") : groupSides(v, how); const out = new Map(); groups.forEach((list, k) => out.set(k, agg(list))); return out; });
+    const metrics = Object.keys(M).filter(k => !(player && M[k].team) && !(k === "goals" && !player) && !(k === "assists" && !player));
+    if (!metrics.includes(state.verMetric)) state.verMetric = metrics[0];
+    const mm = M[state.verMetric];
+    const totals = versions.map(v => { const n = v.games.length; return { n, goals: v.games.reduce((t, g) => t + g.s0 + g.s1, 0) / n, draws: 100 * v.games.filter(g => g.s0 === g.s1).length / n, ot: 100 * v.games.filter(g => g.ot).length / n }; });
+    let rows = "";
+    for (const key of keys) {
+      const vals = per.map(p => p.get(key) ? mm.f(p.get(key)) : NaN);
+      let change = "";
+      if (versions.length > 1) {
+        const a = per[0].get(key), b = per[per.length - 1].get(key);
+        if (a && b) {
+          const d = mm.f(b) - mm.f(a);
+          const real = state.verMetric === "win" && Math.abs(d) > 2 * Math.sqrt(winErr(a) ** 2 + winErr(b) ** 2);
+          change = "<td>" + (isFinite(d) ? (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(mm.d) + (mm.u || "") : "–") + (real ? ' <span class="mark" title="Bigger than twice the noise">●</span>' : "") + "</td>";
+        } else change = "<td>–</td>";
+      }
+      rows += "<tr><td>" + groupHtml(how === "team" ? "team" : "x", key) + "</td>" + vals.map((x, i) => "<td>" + fmt(x, mm) + (state.verMetric === "win" && per[i].get(key) ? "<small>±" + winErr(per[i].get(key)).toFixed(0) + "</small>" : "") + "</td>").join("")
+        + (versions.length > 2 ? "<td>" + spark(vals) + "</td>" : "") + change + "</tr>";
+    }
+    view.innerHTML = '<section class="panel"><h2>Versions of the game</h2><p class="sub">Each version played the same list of matches with the same seeds, so a difference between two of them is the change to the game plus luck.</p><div class="cards">' + versions.map(versionCard).join("") + "</div>"
+      + '<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Across every match</th>' + versions.map(v => "<th>" + esc(v.title) + "</th>").join("") + "</tr></thead><tbody>"
+      + "<tr><td>Goals a match</td>" + totals.map(t => "<td>" + t.goals.toFixed(2) + "</td>").join("") + "</tr>"
+      + "<tr><td>Level after two minutes</td>" + totals.map(t => "<td>" + t.ot.toFixed(0) + "%</td>").join("") + "</tr>"
+      + "<tr><td>Still level after extra time</td>" + totals.map(t => "<td>" + t.draws.toFixed(0) + "%</td>").join("") + "</tr></tbody></table></div></section>"
+      + level()
+      + '<section class="panel"><h2>One measure, version by version</h2><div class="row">' + seg("verGroup", [["captain", "Teams by captain"], ["sidekick", "Teams by sidekick"], ["team", "All 32 teams"], ["captainAlone", "The captain alone"], ["sidekickAlone", "One sidekick"]], how)
+      + '<label for="verMetric" class="dim">Measure</label><select id="verMetric" data-select="verMetric">' + metrics.map(k => '<option value="' + k + '"' + (k === state.verMetric ? " selected" : "") + ">" + esc(M[k].h) + "</option>").join("") + "</select></div>"
+      + '<p class="sub">' + esc(mm.h) + (mm.t ? ": " + esc(mm.t.charAt(0).toLowerCase() + mm.t.slice(1)) + "." : ".") + " An average for one match" + (player ? " and one player" : "") + " unless it is a percentage.</p>"
+      + '<div class="scroll"><table><thead><tr><th></th>' + versions.map(v => "<th>" + esc(v.title) + "</th>").join("") + (versions.length > 2 ? "<th>Trend</th>" : "") + (versions.length > 1 ? "<th>First to last</th>" : "") + "</tr></thead><tbody>" + rows + "</tbody></table></div>"
+      + '<p class="note">The ± after a win rate is its noise (one standard error). A <span class="mark">●</span> marks a win rate that moved by more than twice the noise of the two versions together; smaller moves can be luck.</p></section>';
+  });
+}
+function spark(vals) {
+  const ok = vals.filter(isFinite);
+  if (ok.length < 2) return "";
+  const lo = Math.min(...ok), hi = Math.max(...ok), w = 70, h = 18, x = i => 3 + i * (w - 6) / (vals.length - 1), y = v => hi === lo ? h / 2 : h - 3 - (v - lo) * (h - 6) / (hi - lo);
+  const pts = vals.map((v, i) => isFinite(v) ? x(i).toFixed(1) + "," + y(v).toFixed(1) : null).filter(Boolean);
+  const last = pts[pts.length - 1].split(",");
+  return '<svg class="spark" width="' + w + '" height="' + h + '" aria-hidden="true"><polyline points="' + pts.join(" ") + '" fill="none" stroke="var(--ink2)" stroke-width="1.5"/><circle cx="' + last[0] + '" cy="' + last[1] + '" r="2.5" fill="var(--accent)"/></svg>';
+}
+
+function viewTeams() {
+  return Promise.all([need(state.cur), state.cmp ? need(state.cmp) : null]).then(([v, c]) => {
+    const how = state.teamGroup, groups = groupSides(v, how), old = c ? groupSides(c, how) : null;
+    const cols = SETS.team[state.teamSet] || SETS.team.Results;
+    let list = [...groups.keys()].map(key => ({ key, g: agg(groups.get(key)), o: old && old.get(key) ? agg(old.get(key)) : null }));
+    const sortM = M[state.teamSort] || M.win;
+    list.sort((a, b) => state.teamDir * ((sortM.f(a.g) || 0) - (sortM.f(b.g) || 0)));
+    const th = (k, label) => '<th data-sort="' + k + '" class="' + (state.teamSort === k ? "sorted" : "") + '" title="' + esc(M[k].t || "") + '">' + esc(label || M[k].h) + (state.teamSort === k ? (state.teamDir < 0 ? " ↓" : " ↑") : "") + "</th>";
+    const body = list.map(r => {
+      const go = how === "team" ? teamHash(r.key) : how === "captain" ? vsHash([r.key, "any"], ["any", "any"]) : vsHash(["any", r.key], ["any", "any"]);
+      return '<tr class="go" tabindex="0" data-go="' + go + '"><td>' + groupHtml(how, r.key) + "</td><td>" + r.g.n + "</td><td>" + winBar(M.win.f(r.g)) + fmt(M.win.f(r.g), M.win) + "<small>±" + winErr(r.g).toFixed(0) + "</small>" + (r.o ? delta(M.win.f(r.o), M.win.f(r.g), M.win) : "") + "</td><td>" + r.g.w + "–" + r.g.d + "–" + r.g.l + "</td>"
+        + cols.map(k => "<td>" + fmt(M[k].f(r.g), M[k]) + (r.o ? delta(M[k].f(r.o), M[k].f(r.g), M[k]) : "") + "</td>").join("") + "</tr>";
+    }).join("");
+    const all = agg(v.sides);
+    view.innerHTML = '<section class="panel"><h2>' + esc(v.title) + ": every team against everyone</h2>"
+      + '<p class="sub">' + (how === "team" ? "A team is a captain with three of one sidekick. Each of the 32 has played " + list[0].g.n + " matches, home and away against the others." : "Teams pooled by their " + how + ".")
+      + " Numbers are averages for one match. Select a row to see who it beat." + (c ? " The small figures are the change since " + esc(c.title) + "." : "") + "</p>" + versionPick()
+      + '<div class="tiles" style="margin-bottom:14px"><div class="tile"><b>' + v.games.length + "</b><span>matches</span></div><div class=\"tile\"><b>" + (all.gf / v.games.length).toFixed(2) + "</b><span>goals a match</span></div><div class=\"tile\"><b>"
+      + M.cps.f(all).toFixed(1) + "%</b><span>chance the average shot had</span></div><div class=\"tile\"><b>" + M.comp.f(all).toFixed(0) + "%</b><span>passes completed</span></div><div class=\"tile\"><b>" + M.tkl.f(all).toFixed(0) + "%</b><span>tackles that landed</span></div></div>"
+      + '<div class="row">' + seg("teamGroup", [["team", "All 32 teams"], ["captain", "By captain"], ["sidekick", "By sidekick"]], how) + seg("teamSet", Object.keys(SETS.team).map(k => [k, k]), state.teamSet) + "</div>"
+      + '<div class="scroll"><table><thead><tr><th>' + (how === "team" ? "Team" : how === "captain" ? "Captain" : "Sidekick") + "</th><th>Games</th>" + th("win") + "<th>W–D–L</th>" + cols.map(k => th(k)).join("") + "</tr></thead><tbody>" + body + "</tbody></table></div>"
+      + '<p class="note">The ± is the noise in a win rate (one standard error): two teams closer than about three of those cannot be told apart yet. Over ' + list[0].g.n + " matches that is roughly " + (3 * winErr(list[0].g)).toFixed(0) + " points.</p></section>";
+  });
+}
+
+function viewPlayers() {
+  return Promise.all([need(state.cur), state.cmp ? need(state.cmp) : null]).then(([v, c]) => {
+    const cols = SETS.player[state.playerSet] || SETS.player["With the ball"];
+    const block = (title, captain, keys) => {
+      const groups = groupPlayers(v, captain), old = c ? groupPlayers(c, captain) : null;
+      return "<h3>" + title + '</h3><div class="scroll"><table><thead><tr><th>Character</th>' + I.statNames.map(n => '<th title="' + n + ', out of 5">' + n.charAt(0).toUpperCase() + n.slice(1) + "</th>").join("") + '<th>Player-games</th>' + cols.map(k => '<th title="' + esc(M[k].t || "") + '">' + esc(M[k].h) + "</th>").join("") + "</tr></thead><tbody>"
+        + keys.filter(k => groups.get(k)).map(k => { const g = agg(groups.get(k)), o = old && old.get(k) ? agg(old.get(k)) : null;
+          const st = v.stats[k] || [];
+          return "<tr><td>" + ico(k) + "<b>" + esc(nm(k)) + "</b></td>" + I.statNames.map((n, i) => "<td>" + (st[i] ? pips(st[i]) : "–") + "</td>").join("") + "<td>" + g.n + "</td>" + cols.map(m => "<td>" + fmt(M[m].f(g), M[m]) + (o ? delta(M[m].f(o), M[m].f(g), M[m]) : "") + "</td>").join("") + "</tr>"; }).join("")
+        + "</tbody></table></div>";
+    };
+    view.innerHTML = '<section class="panel"><h2>' + esc(v.title) + ": the characters themselves</h2><p class=\"sub\">One player's average for one match, whoever the team-mates and opponents were. A sidekick's line is the average of the three on the pitch."
+      + (c ? " The small figures are the change since " + esc(c.title) + ": the same character, the same matches." : "") + "</p>" + versionPick() + '<div class="row">' + seg("playerSet", Object.keys(SETS.player).map(k => [k, k]), state.playerSet) + "</div>"
+      + block("Captains", true, I.captains) + block("Sidekicks", false, I.sidekicks)
+      + '<p class="note">Captains shoot more and better than sidekicks whatever their stats, so compare a captain with captains. The fair test of a stat is the same character in two versions.</p></section>';
+  });
+}
+
+function viewVs(parts) {
+  const A = [parts[0] || "any", parts[1] || "any"], Bf = [parts[2] || "any", parts[3] || "any"];
+  const fits = (team, f) => (f[0] === "any" || combos[team][0] === f[0]) && (f[1] === "any" || combos[team][1] === f[1]);
+  const label = f => f[0] === "any" && f[1] === "any" ? "everyone" : f[0] === "any" ? "teams with " + nm(f[1]) : f[1] === "any" ? nm(f[0]) + "’s teams" : nm(f[0]) + " + " + nm(f[1]);
+  return Promise.all([need(state.cur), state.cmp ? need(state.cmp) : null]).then(([v, c]) => {
+    const pickRows = ver => ver.sides.filter(r => fits(r.team, A) && fits(r.opp, Bf));
+    const mine = pickRows(v), theirs = mine.map(r => r.other);
+    const sel = (id, f, i, list) => '<select data-pick="' + id + '" aria-label="' + (i ? "sidekick" : "captain") + '"><option value="any">' + (i ? "any sidekick" : "any captain") + "</option>" + list.map(k => '<option value="' + k + '"' + (f[i] === k ? " selected" : "") + ">" + esc(nm(k)) + "</option>").join("") + "</select>";
+    const pick = versionPick() + '<div class="row"><span class="dim">How</span>' + sel("a0", A, 0, I.captains) + sel("a1", A, 1, I.sidekicks) + '<span class="dim">did against</span>' + sel("b0", Bf, 0, I.captains) + sel("b1", Bf, 1, I.sidekicks) + "</div>";
+    if (!mine.length) { view.innerHTML = '<section class="panel"><h2>Head to head</h2>' + pick + '<p class="empty">No matches between those two in ' + esc(v.title) + ".</p></section>"; return; }
+    const g = agg(mine), o = agg(theirs), old = c ? agg(pickRows(c)) : null;
+    const few = g.n < 20 ? '<p class="note"><b>Only ' + g.n + " match" + (g.n === 1 ? "" : "es") + ".</b> That is far too few to say who is better: read these as what happened, and widen one side to “any sidekick” or “any captain” for something to trust.</p>" : "";
+    let html = '<section class="panel"><h2>' + esc(v.title) + ": " + esc(label(A)) + " against " + esc(label(Bf)) + "</h2>" + pick
+      + '<div class="tiles"><div class="tile"><b>' + g.n + '</b><span>matches</span></div><div class="tile"><b>' + fmt(M.win.f(g), M.win) + " <small class=\"dim\" style=\"font-size:13px\">±" + winErr(g).toFixed(0) + (old ? ", was " + fmt(M.win.f(old), M.win) : "") + "</small></b><span>win rate</span></div><div class=\"tile\"><b>" + g.w + "–" + g.d + "–" + g.l + "</b><span>won, drawn, lost</span></div><div class=\"tile\"><b>"
+      + (g.gf / g.n).toFixed(2) + " : " + (g.ga / g.n).toFixed(2) + "</b><span>goals a match, for and against</span></div><div class=\"tile\"><b>" + M.xg.f(g).toFixed(2) + " : " + M.xg.f(o).toFixed(2) + "</b><span>expected goals</span></div></div>" + few;
+    if (A[0] !== "any" && A[1] !== "any") {
+      html += "<h3>Every opponent" + (Bf[0] !== "any" || Bf[1] !== "any" ? " picked" : "") + ', one box a team: the result at home, then away</h3><div class="scroll"><table class="grid8"><thead><tr><th>Against</th>' + I.sidekicks.map(s => "<th>+ " + esc(nm(s)) + "</th>").join("") + "<th>All four</th></tr></thead><tbody>";
+      for (const cap of I.captains) {
+        const rowSides = mine.filter(r => combos[r.opp][0] === cap);
+        if (!rowSides.length) continue;
+        const rg = agg(rowSides);
+        html += '<tr><td><a href="' + vsHash(A, [cap, "any"]) + '">' + named(cap) + "</a></td>" + I.sidekicks.map(s => "<td>" + rowSides.filter(r => combos[r.opp][1] === s).sort((x, y) => x.side - y.side).map(resultChip).join("") + "</td>").join("")
+          + "<td>" + rg.w + "–" + rg.d + "–" + rg.l + "</td></tr>";
+      }
+      html += "</tbody></table></div>";
+    }
+    html += '<h3>Side by side, an average match</h3><div class="scroll"><table><thead><tr><th></th><th>' + esc(label(A)) + "</th><th>" + esc(label(Bf) === "everyone" ? "their opponents" : label(Bf)) + "</th></tr></thead><tbody>";
+    for (const name of Object.keys(SETS.team)) for (const k of SETS.team[name]) { if (name !== "Results" && SETS.team.Results.includes(k)) continue; if (k === "gd") continue;
+      html += '<tr><td title="' + esc(M[k].t || "") + '">' + esc(M[k].h) + "</td><td>" + fmt(M[k].f(g), M[k]) + "</td><td>" + fmt(M[k].f(o), M[k]) + "</td></tr>"; }
+    html += "</tbody></table></div>";
+    const shown = mine.slice().sort((x, y) => x.g.i - y.g.i).slice(0, 124);
+    html += "<h3>The matches" + (mine.length > shown.length ? " (the first " + shown.length + " of " + mine.length + ")" : "") + '</h3><div class="scroll"><table><thead><tr><th>Match</th><th>Home</th><th>Score</th><th>Away</th><th>Shots</th><th>Expected goals</th></tr></thead><tbody>'
+      + shown.map(r => { const gm = r.g, h = r.side ? r.other : r, a = r.side ? r : r.other;
+        return '<tr class="go" tabindex="0" data-go="#game-' + gm.i + '"><td>' + (gm.i + 1) + "</td><td>" + comboHtml(gm.home) + "</td><td><b>" + gm.s0 + "–" + gm.s1 + "</b>" + (gm.ot ? " <small>extra time</small>" : "") + "</td><td>" + comboHtml(gm.away) + "</td><td>" + S(h, "shots") + " : " + S(a, "shots") + "</td><td>" + S(h, "chance").toFixed(2) + " : " + S(a, "chance").toFixed(2) + "</td></tr>"; }).join("")
+      + "</tbody></table></div></section>";
+    view.innerHTML = html;
+    view.querySelectorAll("[data-pick]").forEach(el => el.addEventListener("change", () => {
+      const val = id => view.querySelector('[data-pick="' + id + '"]').value;
+      location.hash = vsHash([val("a0"), val("a1")], [val("b0"), val("b1")]);
+    }));
+  });
+}
+function resultChip(r) {
+  const kind = r.pts === 1 ? "W" : r.pts === 0 ? "L" : "D";
+  return '<a class="res ' + kind + '" href="#game-' + r.g.i + '" title="' + (r.side ? "Away" : "At home") + ": " + r.gf + "–" + r.ga + (r.g.ot ? " after extra time" : "") + '"><b>' + kind + "</b>" + r.gf + "–" + r.ga + "</a>";
+}
+
+// ---- one match ----
+// The ball as the match plays through: a white ball with a black patch in the middle and five round the edge.
+const FOOTBALL = (() => {
+  const at = (r, a) => (r * Math.cos(a)).toFixed(3) + "," + (r * Math.sin(a)).toFixed(3), R = 0.7;
+  let s = '<circle r="' + R + '" fill="#ffffff" stroke="#9aa3ad" stroke-width="0.06"/>', middle = [];
+  for (let k = 0; k < 5; k++) {
+    const a = -Math.PI / 2 + k * 2 * Math.PI / 5;
+    middle.push(at(0.27, a));
+    s += '<path d="M' + at(0.27, a) + "L" + at(0.5, a) + '" stroke="#0c0c0c" stroke-width="0.06"/><polygon points="' + [at(0.48, a), at(R - 0.03, a - 0.27), at(R - 0.03, a + 0.27)].join(" ") + '" fill="#0c0c0c"/>';
+  }
+  return s + '<polygon points="' + middle.join(" ") + '" fill="#0c0c0c"/>';
+})();
+const K = {}; I.kinds.forEach((k, i) => K[k] = i);
+const clock = t => { const s = Math.floor(t / 100); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+let stopClock = null;   // stops a match that is playing through when the view is drawn again
+const probe = document.body.appendChild(Object.assign(document.createElement("span"), { className: "onpitch", hidden: true }));   // reads the pitch's own colours
+
+// Two kits are too alike to share a pitch when they fail a chart palette's own gates: 15 apart for full colour
+// vision, 8 under either red-green colour blindness (distance in OKLab, times 100; Machado's simulation).
+const CVD = [[[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]]];
+const linOf = h => [1, 3, 5].map(i => { const c = parseInt(h.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+const labOf = c => { const l = Math.cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]), m = Math.cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]), s = Math.cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]; };
+const apart = (a, b) => 100 * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function kitsClash(h1, h2) {
+  if (!/^#[0-9a-f]{6}$/i.test(h1) || !/^#[0-9a-f]{6}$/i.test(h2)) return false;
+  const a = linOf(h1), b = linOf(h2);
+  if (apart(labOf(a), labOf(b)) < 15) return true;
+  return CVD.some(M => { const sim = c => M.map(r => Math.max(0, Math.min(1, r[0] * c[0] + r[1] * c[1] + r[2] * c[2]))); return apart(labOf(sim(a)), labOf(sim(b))) < 8; });
+}
+
+// Private history uses stable game IDs and never participates in version comparisons.
+const historyGames = { title: "Grudge Match", label: "local" };
+if (personal) {
+  document.title = "My matches · Strikers Match Lab";
+  prep(historyGames, I.history);
+  B.localGame = (id, plays, track) => { historyGames.byIndex[id].recording = { plays, track }; };
+}
+
+const playedAt = g => new Date(g.local.started * 1000).toLocaleString(undefined, {
+  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit"
+});
+// Only the local launcher has a profile database. File exports contain no nicknames.
+const liveProfiles = personal && location.hostname === "127.0.0.1" && /^\/[a-f0-9]{32}\//.test(location.pathname);
+let book = {players:{}, assignments:{}}, careerId = "", opponent = "", profileError = "";
+const reopen = "Reopen My Matches from the launcher to reconnect to your profiles.";
+async function profileRequest(change) {
+  const options = change && {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({...change, revision:book.revision})};
+  const data = await fetch("profiles", options).then(r => r.json()).catch(() => { throw Error(reopen); });
+  if (data.error) throw Error(data.error);
+  book = data;
+}
+const ready = liveProfiles && profileRequest().catch(e => { profileError = e.message; });
+if (liveProfiles) setInterval(() => fetch("ping").catch(() => {}), 60000);
+
+function padsOn(g, side) {
+  return g.local.pads.flatMap((s,i) => s === side ? [i] : []);
+}
+const assigned = (g, pad) => book.assignments[g.i]?.[pad] || "";
+function controls(g, side) {
+  const pads = padsOn(g, side).map(i => esc(book.players[assigned(g,i)] || ("P" + (i+1))));
+  return pads.length ? pads.join(" + ") : "CPU";
+}
+function playerOptions(selected, exclude) {
+  return Object.entries(book.players).filter(([id]) => id !== exclude).map(([id,name]) =>
+    '<option value="' + id + '"' + (id === selected ? " selected" : "") + '>' + esc(name) + '</option>').join("");
+}
+function tagForm(g) {
+  if (!liveProfiles || !Object.keys(book.players).length) return "";
+  const slots = g.local.pads.map((side,pad) => side === 0 || side === 1 ?
+    '<label>P' + (pad+1) + (side ? ' · Away ' : ' · Home ') + '<select name="' + pad + '">'
+    + '<option value="">Guest</option>' + playerOptions(assigned(g,pad)) + '</select></label>' : "").join("");
+  return slots ? '<form class="row tag" data-game="' + g.i + '">' + slots
+    + '<button class="btn">Save players</button><output></output></form>' : "";
+}
+function nicknameForm(rename) {
+  return '<form class="row nickname" data-player="' + (rename ? careerId : "") + '">'
+    + '<input name="nickname" required maxlength="24" autocomplete="off" aria-label="Nickname" placeholder="Nickname" value="'
+    + (rename ? esc(book.players[careerId]) : "") + '"><button class="btn">' + (rename ? "Rename" : "Add player")
+    + '</button><output></output></form>';
+}
+if (liveProfiles) view.addEventListener("submit", async event => {
+  const form = event.target;
+  if (!form.matches(".nickname,.tag")) return;
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(form)), before = book.players;
+  const change = form.dataset.game ? {action:"assign", game:form.dataset.game, slots:fields}
+    : {action:"player", id:form.dataset.player, name:fields.nickname};
+  const submit = form.querySelector("button");
+  submit.disabled = true;
+  try {
+    await profileRequest(change);
+    if (!form.isConnected) return;
+    if (change.action === "assign") {
+      // Leave unsaved selections on the other fixtures alone.
+      const card = form.previousElementSibling;
+      card.outerHTML = fixture(historyGames.byIndex[change.game]);
+      form.querySelector("output").textContent = "Saved";
+    } else {
+      careerId = change.id || Object.keys(book.players).find(id => !before[id]);
+      opponent = "";
+      render();
+    }
+  } catch (e) {
+    form.querySelector("output").textContent = e.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+if (liveProfiles) view.addEventListener("change", e => {
+  if (e.target.closest(".tag")) e.target.form.querySelector("output").textContent = "Unsaved";
+});
+
+function viewCareer() {
+  careerId = careerId || Object.keys(book.players)[0];
+  const title = '<section class="history"><div class="dim">LOCAL GRUDGE MATCHES</div><h2>Careers</h2>';
+  if (!careerId) {
+    view.innerHTML = title + '<div class="panel"><h2>Who’s playing?</h2>'
+      + '<p class="sub">Add a nickname, then choose it under a game in My matches. Guest games stay out of career totals.</p>'
+      + nicknameForm(false) + '</div></section>';
+    return;
+  }
+  const sides = historyGames.sides.filter(({g,side}) => padsOn(g,side).some(i => assigned(g,i) === careerId));
+  const games = sides.filter(({g,side}) => {
+    const rivals = padsOn(g,1-side);
+    if (!opponent) return true;
+    if (opponent === "cpu") return !rivals.length;
+    if (opponent === "human") return rivals.length > 0;
+    return rivals.some(i => assigned(g,i) === opponent);
+  });
+  const {n, w, l, d, gf, ga} = agg(games);
+  const teams = new Map();
+  for (const s of games) teams.set(s.team,(teams.get(s.team) || 0)+1);
+  const favorites = [...teams].sort((a,b) => b[1]-a[1]);
+  const tile = (value,label) => '<div class="tile"><b>' + value + '</b><span>' + label + '</span></div>';
+  view.innerHTML = title
+    + '<div class="row"><label>Player <select id="careerPlayer">' + playerOptions(careerId) + '</select></label>'
+    + '<label>Opponent <select id="careerOpponent"><option value="">All games</option><option value="cpu">CPU only</option>'
+    + '<option value="human">All human opponents</option>' + playerOptions(opponent,careerId) + '</select></label>'
+    + '<a href="#history">Assign players to games ›</a></div>'
+    + '<details class="manage"><summary>Add or rename a player</summary>' + nicknameForm(false) + nicknameForm(true) + '</details>'
+    + (n ? '<div class="panel"><div class="tiles">'
+      + tile(n,"Games") + tile(w+"–"+l+"–"+d,"Wins · Losses · Draws")
+      + tile((100*w/n).toFixed(1)+"%","Win rate") + tile((gf/n).toFixed(2),"Team goals per game") + tile((ga/n).toFixed(2),"Conceded per game")
+      + '</div><h3>Most played</h3><div class="row favorites">'
+      + favorites.filter(t => t[1] === favorites[0][1]).map(([team,count]) => '<div>' + comboHtml(team) + ' · ' + count + (count === 1 ? ' game' : ' games') + '</div>').join("")
+      + '</div></div><h3>' + (book.players[opponent] ? esc(book.players[careerId]) + ' vs. ' + esc(book.players[opponent]) : 'Match history')
+      + '</h3>' + games.map(s => fixture(s.g)).join("")
+      : '<div class="panel"><h2>' + (sides.length ? 'No matches against this opponent' : 'No games assigned to ' + esc(book.players[careerId])) + '</h2>'
+      + '<a href="#history">Open My matches</a>, choose the nickname for each controller and click Save players.</div>')
+    + '</section>';
+  const rival = document.getElementById("careerOpponent");
+  rival.value = opponent;
+  rival.onchange = () => { opponent = rival.value; render(); };
+  document.getElementById("careerPlayer").onchange = e => { careerId = e.target.value; opponent = ""; render(); };
+}
+
+function fixture(g) {
+  const shots = (g, i) => g.P.slice(i * 5, i * 5 + 4).reduce((total, p) => total + p[F.shots], 0);
+  const side = (g, i) => '<div class="club">' + comboHtml(i ? g.away : g.home)
+    + '<div class="dim">' + controls(g, i) + '</div></div>';
+  return '<a class="fixture panel" href="#game-' + g.i + '">'
+    + '<div class="when">' + esc(playedAt(g)) + '<div class="dim">' + clock(Math.round(g.time * 100)) + ' played'
+    + (g.ot ? ' · Extra time' : '') + '</div></div>'
+    + side(g, 0) + '<b>' + g.s0 + '–' + g.s1 + '</b>' + side(g, 1)
+    + '<span>' + (g.local.tracked ? "Stats & replay" : "Match stats") + ' ›<div class="dim">Shots '
+    + shots(g, 0) + '–' + shots(g, 1) + '</div></span></a>';
+}
+
+async function viewHistory(key) {
+  const ticket = drawing;
+  await ready;
+  if (ticket !== drawing) return;
+  if (liveProfiles && !profileError && location.hash === "#careers") return viewCareer();
+  const g = historyGames.byIndex[key];
+  if (g && g.local) {
+    const current = drawing;
+    await loadScript("data/" + g.i + ".js");
+    const { plays, track } = g.recording;
+    const positions = track ? readTrack(await unpack(track)) : null;
+    if (drawing === current) drawGame(historyGames, g, plays, positions);
+    return;
+  }
+  const games = historyGames.games;
+  view.innerHTML = '<section class="history"><div class="dim">LOCAL GRUDGE MATCHES</div>'
+    + '<h2>My matches</h2><p class="sub">' + games.length + ' completed ' + (games.length === 1 ? "game" : "games")
+    + ' · Saved on this device · Newest first</p>'
+    + (I.skipped ? '<p role="alert">' + I.skipped + ' incomplete or unreadable recordings skipped.</p>' : '')
+    + (profileError ? '<p role="alert">' + esc(profileError) + '</p>' : liveProfiles ?
+      '<p><a href="#careers">' + (Object.keys(book.players).length ? 'View careers or add players' : 'Add your first player') + '</a> · Assign nicknames to controllers to track results.</p>'
+      : '<p class="dim">Run Open My Matches to track player careers on this PC.</p>')
+    + (games.length ? games.map(g => fixture(g) + tagForm(g)).join("") : '<div class="panel"><h2>Play your first Grudge Match</h2>'
+      + 'Finish a local game, then run <b>Open My Matches</b> again to see the stats and replay here.</div>')
+    + '</section>';
+}
+
+function viewGame(index) {
+  return need(state.cur).then(v => {
+    const g = v.byIndex[index];
+    if (!g) { view.innerHTML = '<section class="panel"><p class="empty">' + esc(v.title) + " has no match " + (index + 1) + ".</p></section>"; return; }
+    return Promise.all([needPlays(v.label, index), needTrack(v, index), ...versions.filter(o => o.label !== v.label).map(o => need(o.label))]).then(([plays, track]) => drawGame(v, g, plays, track));
+  });
+}
+function drawGame(v, g, plays, track) {
+  // Each side wears its captain's colour. When the two are the same captain, or two colours too alike, the away side goes without one.
+  const caps = [combos[g.home][0], combos[g.away][0]];
+  const clash = st => kitsClash(st.getPropertyValue("--c-" + caps[0]).trim(), st.getPropertyValue("--c-" + caps[1]).trim());
+  const plain = caps[0] === caps[1] || clash(getComputedStyle(document.documentElement)) || clash(getComputedStyle(probe));
+  const col = s => s && plain ? "var(--strip)" : "var(--c-" + caps[s] + ")";
+  const who = (s, p) => p === 4 ? "the " + (s ? "away" : "home") + " goalie" : p === 0 ? nm(combos[s ? g.away : g.home][0]) : p > 0 ? nm(combos[s ? g.away : g.home][1]) + " " + p : "nobody";
+  const dot = s => '<span class="dot" style="background:' + col(s) + '"></span>';
+  // A player's picture in its side's colour; a dot when nobody in particular is meant.
+  const pico = (s, p) => { const team = combos[s ? g.away : g.home], k = p === 0 ? team[0] : p >= 1 && p <= 3 ? team[1] : p === 4 ? "goalie" : ""; return k ? ico(k, col(s)) : dot(s); };
+  const pair = s => pico(s, 0) + pico(s, 1);
+  const SHOT = ["GOAL", "saved", "off the post", "blocked", "off target"], TRY = ["misses", "lands", "bounces off"];
+  // Which dekes came off: a burst of speed logged within a second by the same player.
+  const boosted = new Set();
+  plays.forEach((e, i) => { if (e[1] === K.boost) for (let j = i - 1; j >= 0 && e[0] - plays[j][0] < 150; j--) if (plays[j][1] === K.deke && plays[j][2] === e[2] && plays[j][3] === e[3]) { boosted.add(j); break; } });
+  let h = 0, a = 0;
+  const items = [], byI = {};
+  plays.forEach((e, i) => {
+    const [t, k, s, p, x, y] = e;
+    let type = null, text = "", cls = "";
+    if (k === K.shot) { type = "shot"; text = who(s, p) + " shoots" + (e[8] ? " first time" : "") + ": " + (e[6] / 10).toFixed(0) + "% chance" + (e[7] !== e[6] ? " (" + (e[7] / 10).toFixed(0) + "% before the stats)" : "") + (e[12] === 1 ? ", a chip" : "") + (e[9] >= 99 ? ", full power" : "") + ", " + SHOT[e[10]]; }
+    else if (k === K.pass) { type = "pass"; text = who(s, p) + (p === 4 ? (e[10] ? " kicks it long" : " rolls it out") : e[10] ? (e[9] ? " lobs it long" : " lobs it") : " passes") + " to " + who(s, e[6]) + (e[11] ? "" : ": lost") + (e[12] ? ", a perfect pass" : "") + (e[13] ? ", and it leads to a shot" : ""); }
+    else if (k === K.try) { type = "tackle"; const on = e[7] >= 0 ? who(e[7], e[8]) : ""; text = who(s, p) + (e[6] ? " slides" + (on ? " at " + on : ", nobody there") : " body-checks " + (on || "nobody")) + ": " + TRY[e[10]] + (e[10] === 1 ? (e[9] ? (e[11] ? " and wins the ball" : ", ball not won") : " (not on the ball)") : "") + (e[12] ? ", then catches them once the ball has gone" : ""); }
+    else if (k === K.has) { if (e[9]) { type = "lost"; text = who(s, p) + (e[9] === 1 ? " is tackled and loses the ball" : " gives the ball away"); } else { type = "touch"; text = who(s, p) + " takes the ball" + (e[6] === 2 ? ", an interception" : e[6] === 3 ? ", loose" : e[6] === 1 ? " from a pass" : ""); } }
+    else if (k === K.save) { type = "save"; text = who(s, p) + " saves from " + who(e[6], e[7]); }
+    else if (k === K.deke) { type = "deke"; text = who(s, p) + " dekes" + (boosted.has(i) ? " and gets away" : ""); }
+    else if (k === K.goal) { if (e[6] === 0) h += e[10] || 1; else a += e[10] || 1; type = "goal"; cls = "goal"; text = "GOAL for " + (e[6] ? "away" : "home") + ", " + h + "–" + a + (e[7] >= 0 ? ": " + who(e[7], e[8]) + (e[7] !== e[6] ? " (own goal)" : "") : "") + (e[9] >= 0 ? ", from " + who(e[6], e[9]) : ""); }
+    else if (k === K.post) { type = "shot"; text = "Off the post"; }
+    if (type) { const it = { i, t, k, s: type === "goal" ? e[6] : s, p, x: x / 10, y: -y / 10, e, type, text, cls, ok: boosted.has(i), at: [], score: h + "–" + a }; items.push(it); byI[i] = it; }
+  });
+  // A goal belongs to the shot that scored it. One that nobody shot (in off a floored player, an own goal) gets a mark of its own.
+  items.forEach((it, n) => {
+    if (it.type !== "goal") return;
+    for (let j = n - 1; j >= 0 && it.t - items[j].t < 600; j--) { const sh = items[j]; if (sh.k === K.shot && sh.e[10] === 0 && !sh.goal) { sh.goal = it; it.shot = sh; break; } }
+    if (!it.shot) it.text += " (nobody shot: it went in off a player)";
+  });
+  const goals = items.filter(it => it.type === "goal");
+  const Tend = Math.max(g.time * 100, plays.length ? plays[plays.length - 1][0] : 0) + 1;
+  const slices = [];
+  for (let from = 0; from < Tend - 1; from += 3000) slices.push([from, Math.min(from + 3000, Tend)]);
+  if (state.slice >= slices.length) state.slice = -1;
+  const win = () => state.slice < 0 ? [0, Tend] : slices[state.slice];
+  const isGoal = it => it.k === K.shot && it.e[10] === 0;
+  const wanted = it => it.type === "goal" ? state.kinds.goal : it.type === "shot" ? state.kinds.shot || (state.kinds.goal && isGoal(it)) : state.kinds[it.type];
+  const visible = it => { const w = win(); return wanted(it) && (state.side < 0 || it.s === state.side) && it.t >= w[0] && it.t < w[1]; };
+
+  const gx = g.gx, sy = g.sy, dir = s => (s ? -g.attack0 : g.attack0);
+  const n2 = n => (+n).toFixed(2), lerp = (a, b, f) => a + (b - a) * f;
+  const TK = track;      // where the ball and the ten players were, ten times a second, when this version recorded it
+  const HK = 0.55;       // how far up the map a unit of height lifts the ball, so that a lob draws its own arc
+  const GROUND = 0.3;    // about the ball's height when it is rolling
+  const BEND = 0.28;     // with no recording: how far a lob's line is bent to one side
+  const lift = z => Math.max(0, z - GROUND) * HK;
+  // Old recordings have no stadium dimensions. Approximate those from the measured nets.
+  const halfNet = (g.netWidth || 5.84) / 2, depth = g.netDepth || 4.33;
+  const roof = lift(g.netHeight || 2.7), margin = depth + 0.8;
+  const aimY = it => Math.max(-halfNet, Math.min(halfNet, -(it.e[11] || 0) / 10));
+
+  // ---- the recording ----
+  function trackIndex(t) {   // the last sample at or before t
+    const T = TK.t; let lo = 0, hi = TK.n - 1;
+    if (t <= T[0]) return 0;
+    if (t >= T[hi]) return hi;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (T[mid] <= t) lo = mid; else hi = mid; }
+    return lo;
+  }
+  function ballTracked(t) {  // [x, y on the ground, height]
+    const i = trackIndex(t), j = Math.min(TK.n - 1, i + 1), span = TK.t[j] - TK.t[i];
+    let f = span > 0 ? Math.max(0, Math.min(1, (t - TK.t[i]) / span)) : 0;
+    // Put there (a kick-off), not kicked there: until the moment it is put it goes on the way it was
+    // going, as far as the back of the net. Half-way used to do, and a goal scored late between two
+    // samples drew its shot back to the centre spot.
+    const reset = Math.hypot(TK.bx[j] - TK.bx[i], TK.by[j] - TK.by[i]) > 9;
+    if (reset || (i === j && t > TK.t[i])) {
+      // A sudden-death goal can also fall just after the last recorded sample. Only
+      // estimate the missing part of a confirmed goal, never move recorded samples.
+      const goal = goals.find(q => q.t > TK.t[i] && q.t <= (reset ? TK.t[j] : TK.t[i] + 20));
+      if (!reset && !goal) return [TK.bx[i], -TK.by[i], TK.bz[i]];
+      const h = Math.max(0, i - 1), dt = TK.t[i] - TK.t[h], lim = gx + depth;
+      const on = dt > 0 && Math.hypot(TK.bx[i] - TK.bx[h], TK.by[i] - TK.by[h]) <= 9 ? Math.min(20, t - TK.t[i]) / dt : 0;
+      const x = TK.bx[i] + (TK.bx[i] - TK.bx[h]) * on;
+      const y = -(TK.by[i] + (TK.by[i] - TK.by[h]) * on);
+      if (goal && Math.abs(TK.bx[i]) >= gx - 4) {
+        const u = Math.min(1, Math.max(0, (t - TK.t[i]) / (goal.t - TK.t[i])));
+        const sign = Math.sign(TK.bx[i]);
+        const minX = lerp(Math.abs(TK.bx[i]), gx, u);
+        const maxY = lerp(Math.max(halfNet, Math.abs(TK.by[i])), halfNet, u);
+        return [sign * Math.min(lim, Math.max(minX, x * sign)), Math.max(-maxY, Math.min(maxY, y)), TK.bz[i]];
+      }
+      return [Math.max(-lim, Math.min(lim, x)), y, TK.bz[i]];
+    }
+    return [lerp(TK.bx[i], TK.bx[j], f), -lerp(TK.by[i], TK.by[j], f), lerp(TK.bz[i], TK.bz[j], f)];
+  }
+  function playerTracked(p, t, i) {   // [x, y, what it is doing]; i is trackIndex(t)
+    const k = Math.min(TK.m - 1, Math.floor(i / TK.step)), k2 = Math.min(TK.m - 1, k + 1);
+    const t0 = TK.t[Math.min(TK.n - 1, k * TK.step)], t1 = TK.t[Math.min(TK.n - 1, k2 * TK.step)];
+    let f = t1 > t0 ? Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) : 0;
+    const x0 = TK.px[p][k], y0 = TK.py[p][k], x1 = TK.px[p][k2], y1 = TK.py[p][k2];
+    if (Math.hypot(x1 - x0, y1 - y0) > 5) f = f < 1 ? 0 : 1;   // put there for a kick-off: where it was until then
+    return [lerp(x0, x1, f), -lerp(y0, y1, f), TK.st[p][f < 0.5 ? k : k2]];
+  }
+
+  // ---- the line a pass or a shot is drawn as: [x, y, moment] along the ball's way ----
+  // A flight ends at the next play that says where the ball is: taken, played on first time, saved, in the goal, off the post.
+  const ENDS = new Set([K.has, K.pass, K.shot, K.save, K.catch, K.goal, K.post]);
+  const way = [];   // moments the ball is known to be somewhere, for when there is no recording
+  function flightEnd(it) {
+    const shot = it.k === K.shot;
+    for (let j = it.i + 1; j < plays.length && plays[j][0] - it.t < 400; j++) {
+      const q = plays[j];
+      if (!ENDS.has(q[1])) continue;
+      const t = Math.max(q[0], it.t + 10);
+      // by: a player took or struck the ball there, so that is where the ball was
+      return q[1] === K.goal ? { t, x: dir(q[6]) * gx, y: shot ? aimY(it) : 0 } : { t, x: q[4] / 10, y: -q[5] / 10, by: q[1] === K.has || q[1] === K.pass || q[1] === K.shot };
+    }
+    // Nobody touched it for four seconds: where it was sent.
+    const x = shot ? dir(it.s) * gx : it.e[7] / 10, y = shot ? aimY(it) : -it.e[8] / 10;
+    const end = { x, y, t: it.t + Math.max(20, Math.hypot(x - it.x, y - it.y) / (shot ? 30 : 22) * 100) };
+    way.push([end.t, x, y]);
+    return end;
+  }
+  // With no recording: straight along the ground, bent to one side for a lob or a chip.
+  function flight(x, y, tx, ty, air) {
+    const dx = tx - x, dy = ty - y, len = Math.hypot(dx, dy) || 1, at = [];
+    if (!air) return [[x, y], [tx, ty]];
+    const cx = (x + tx) / 2 - dy * BEND, cy = (y + ty) / 2 + dx * BEND, n = Math.max(8, Math.ceil(len / 0.8));
+    for (let k = 0; k <= n; k++) { const f = k / n, g1 = (1 - f) * (1 - f), g2 = 2 * f * (1 - f), g3 = f * f; at.push([g1 * x + g2 * cx + g3 * tx, g1 * y + g2 * cy + g3 * ty]); }
+    return at;
+  }
+  function pathOf(it) {
+    const end = flightEnd(it), pts = [];
+    it.t1 = end.t;
+    if (TK) {   // the ball's own path, lifted by its height
+      // The match clock stops for the slow motion of a perfect pass while the play goes on, and the
+      // recording is taken by that clock: the last of the pass and the strike itself are missing
+      // from it. Where the recording puts the ball far from the player who played it, the play is right.
+      const off = (b, x, y) => Math.hypot(b[0] - x, b[1] - y) > 2;
+      const a = ballTracked(it.t), i0 = trackIndex(it.t), i1 = trackIndex(end.t);
+      pts.push(off(a, it.x, it.y) ? [it.x, it.y - lift(1), it.t] : [a[0], a[1] - lift(a[2]), it.t]);
+      for (let i = i0 + 1; i <= i1; i++) {
+        if (TK.t[i] <= it.t || TK.t[i] >= end.t) continue;
+        if (Math.hypot(TK.bx[i] - TK.bx[i - 1], TK.by[i] - TK.by[i - 1]) > 9) { it.t1 = TK.t[i - 1]; return pts; }   // the play stopped
+        pts.push([TK.bx[i], -TK.by[i] - lift(TK.bz[i]), TK.t[i]]);
+      }
+      const b = ballTracked(end.t);
+      pts.push(end.by && off(b, end.x, end.y) ? [end.x, end.y - lift(1), end.t] : [b[0], b[1] - lift(b[2]), end.t]);
+    } else {
+      it.air = it.k === K.shot ? it.e[12] === 1 : (it.e[9] === 1 || it.e[10] === 1);   // a pass: e[10] is the lob (the game's "volley pass"), e[9] a lob so long its lift was capped
+      const fl = flight(it.x, it.y, end.x, end.y, it.air), n = fl.length - 1;
+      fl.forEach((p, k) => pts.push([p[0], p[1], lerp(it.t, end.t, k / n)]));
+    }
+    return pts;
+  }
+  for (const it of items) if (it.k === K.pass || it.k === K.shot) it.path = pathOf(it);
+  const dOf = (pts, upto) => {   // the line, or as much of it as the ball has covered by the moment upto
+    let d = "M" + n2(pts[0][0]) + " " + n2(pts[0][1]);
+    for (let k = 1; k < pts.length; k++) {
+      const p = pts[k];
+      if (upto !== undefined && p[2] > upto) { const q = pts[k - 1], f = p[2] > q[2] ? Math.max(0, (upto - q[2]) / (p[2] - q[2])) : 1; return d + "L" + n2(lerp(q[0], p[0], f)) + " " + n2(lerp(q[1], p[1], f)); }
+      d += "L" + n2(p[0]) + " " + n2(p[1]);
+    }
+    return pts.length > 1 ? d : d + "L" + n2(pts[0][0]) + " " + n2(pts[0][1]);
+  };
+  const dense = pts => {   // spots along a line for the pointer to find it by
+    const out = [[pts[0][0], pts[0][1]]];
+    for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.6)); for (let j = 1; j <= n; j++) out.push([lerp(a[0], b[0], j / n), lerp(a[1], b[1], j / n)]); }
+    return out;
+  };
+  const heading = pts => {   // which way the ball was going when it arrived
+    const b = pts[pts.length - 1];
+    for (let k = pts.length - 2; k >= 0; k--) { const dx = b[0] - pts[k][0], dy = b[1] - pts[k][1], l = Math.hypot(dx, dy); if (l > 0.4) return [dx / l, dy / l]; }
+    return [1, 0];
+  };
+
+  // ---- where the ball is at a moment: x and y on the map, gy on the ground under it, z its height ----
+  for (const e of plays) {
+    const k = e[1];
+    if (k === K.has || k === K.save || k === K.catch || k === K.pass || k === K.shot || k === K.post) way.push([e[0], e[4] / 10, -e[5] / 10]);
+    else if (k === K.goal) way.push([e[0], dir(e[6]) * gx, 0]);
+  }
+  way.sort((p, q) => p[0] - q[0]);
+  const flights = items.filter(it => it.path).sort((p, q) => p.t - q.t);
+  function along(pts, t) {
+    const last = pts[pts.length - 1];
+    if (t <= pts[0][2] || pts.length < 2) return [pts[0][0], pts[0][1], 0];
+    if (t >= last[2]) return [last[0], last[1], 1];
+    let k = 1; while (pts[k][2] < t) k++;
+    const a = pts[k - 1], b = pts[k], f = b[2] > a[2] ? (t - a[2]) / (b[2] - a[2]) : 1;
+    return [lerp(a[0], b[0], f), lerp(a[1], b[1], f), (t - pts[0][2]) / (last[2] - pts[0][2] || 1)];
+  }
+  function ballAt(t) {
+    if (TK) { const b = ballTracked(t); return { x: b[0], y: b[1] - lift(b[2]), gy: b[1], z: Math.max(0, b[2] - GROUND) }; }
+    // With no recording: along the line of the pass or shot it is on, otherwise straight between the plays that place it.
+    let lo = 0, hi = flights.length - 1, fl = null;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (flights[mid].t <= t) { fl = flights[mid]; lo = mid + 1; } else hi = mid - 1; }
+    if (fl && t <= fl.t1) { const a = along(fl.path, t); return { x: a[0], y: a[1], gy: a[1], z: fl.air ? 7 * a[2] * (1 - a[2]) : 0 }; }
+    if (!way.length) return null;
+    lo = 0; hi = way.length - 1;
+    if (t <= way[0][0]) return { x: way[0][1], y: way[0][2], gy: way[0][2], z: 0 };
+    if (t >= way[hi][0]) return { x: way[hi][1], y: way[hi][2], gy: way[hi][2], z: 0 };
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (way[mid][0] <= t) lo = mid; else hi = mid; }
+    const p = way[lo], q = way[hi], f = q[0] > p[0] ? (t - p[0]) / (q[0] - p[0]) : 1, y = lerp(p[2], q[2], f);
+    return { x: lerp(p[1], q[1], f), y, gy: y, z: 0 };
+  }
+  const scoreAt = t => { let score = "0–0"; for (const it of goals) if (it.t <= t) score = it.score; return score; };
+
+  // ---- the marks ----
+  function cross(x, y, s, c, w) { return '<path d="M' + n2(x - s) + " " + n2(y - s) + "L" + n2(x + s) + " " + n2(y + s) + "M" + n2(x - s) + " " + n2(y + s) + "L" + n2(x + s) + " " + n2(y - s) + '" stroke="' + c + '" stroke-width="' + w + '" fill="none"/>'; }
+  // The line itself. An outlined one is three strokes: the outline, a gap in the pitch's colour, the side's colour.
+  function stroke(d, c, width, opacity, dashed, outline) {
+    const line = (col, w, more) => '<path class="ln" d="' + d + '" fill="none" stroke="' + col + '" stroke-width="' + n2(w * LW) + '" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"' + (more || "") + "/>";
+    return (outline ? line(outline, width + 4.2) + line("var(--pitch)", width + 1.8) : "") + line(c, width, ' opacity="' + opacity + '"' + (dashed ? ' stroke-dasharray="5 4"' : ""));
+  }
+  // What one play draws. it.at lists the spots the pointer can find it by.
+  function inner(it) {
+    const c = col(it.s), e = it.e, x = it.x, y = it.y;
+    let d = "";
+    it.at = [[x, y]];
+    if (it.type === "shot" && it.k === K.shot) {
+      const r = 0.3 + Math.sqrt(e[6] / 1000) * 1.2, out = e[10], goal = out === 0, full = e[9] >= 99;
+      d = stroke(dOf(it.path), c, goal ? 2.2 : 1.3, goal ? 0.95 : 0.6, false, full ? "var(--power)" : "")
+        + (full ? '<circle cx="' + x + '" cy="' + y + '" r="' + n2(r + 0.2) + '" fill="var(--pitch)" stroke="var(--power)" stroke-width="0.13"/>' : "")
+        + '<circle cx="' + x + '" cy="' + y + '" r="' + n2(r) + '" fill="' + (goal ? c : "var(--pitch)") + '" fill-opacity="' + (goal ? 1 : 0.7) + '" stroke="' + c + '" stroke-width="' + (out <= 1 ? 0.18 : 0.09) + '"/>'
+        + (goal ? '<circle cx="' + x + '" cy="' + y + '" r="' + n2(r + 0.5) + '" fill="none" stroke="' + c + '" stroke-width="0.15"/>' : "");
+      it.at = [[x, y]].concat(dense(it.path));
+    } else if (it.type === "goal" && !it.shot) {
+      d = '<circle cx="' + x + '" cy="' + y + '" r="0.36" fill="' + c + '"/><circle cx="' + x + '" cy="' + y + '" r="0.74" fill="none" stroke="' + c + '" stroke-width="0.15"/>';
+    } else if (it.type === "pass") {
+      const pts = it.path, b = pts[pts.length - 1], u = heading(pts), hs = 0.5, tx = b[0], ty = b[1];
+      const head = [tx, ty, tx - u[0] * hs - u[1] * hs * 0.5, ty - u[1] * hs + u[0] * hs * 0.5, tx - u[0] * hs + u[1] * hs * 0.5, ty - u[1] * hs - u[0] * hs * 0.5].map(n2).join(" ");
+      d = stroke(dOf(pts), c, 1.8, e[11] ? 0.85 : 0.6, !e[11], e[12] ? "var(--perfect)" : "")
+        + '<g class="hd">' + (e[11] ? '<polygon points="' + head + '" fill="' + c + '"' + (e[12] ? ' stroke="var(--perfect)" stroke-width="0.1"' : "") + "/>" : cross(tx, ty, 0.24, c, 0.1)) + "</g>";
+      it.at = dense(pts);
+    } else if (it.type === "tackle") {
+      const s = 0.42, pts = [x, y - s, x + s, y + s * 0.8, x - s, y + s * 0.8].map(n2).join(" "), out = e[10];
+      d = '<polygon points="' + pts + '" fill="' + (out === 1 ? c : "var(--pitch)") + '" fill-opacity="' + (out === 1 ? (e[9] ? 1 : 0.45) : 0.6) + '" stroke="' + c + '" stroke-width="0.1" opacity="' + (out === 0 ? 0.55 : 1) + '"/>'
+        + (out === 2 ? '<circle cx="' + x + '" cy="' + n2(y + 0.15) + '" r="0.13" fill="' + c + '"/>' : "");
+    } else if (it.type === "lost") d = cross(x, y, 0.34, c, 0.15);
+    else if (it.type === "save") d = '<rect x="' + n2(x - 0.36) + '" y="' + n2(y - 0.36) + '" width="0.72" height="0.72" fill="var(--pitch)" stroke="' + c + '" stroke-width="0.15"/>';
+    else if (it.type === "deke") d = '<polygon points="' + [x, y - 0.36, x + 0.3, y, x, y + 0.36, x - 0.3, y].map(n2).join(" ") + '" fill="' + (it.ok ? c : "var(--pitch)") + '" stroke="' + c + '" stroke-width="0.09"/>';
+    else if (it.type === "touch") d = '<circle cx="' + x + '" cy="' + y + '" r="0.15" fill="' + c + '" opacity="0.7"/>';
+    if (!d) it.at = [];
+    return d;
+  }
+  const mark = it => { const d = inner(it); return d ? '<g class="mk" data-i="' + it.i + '">' + d + "</g>" : ""; };
+
+  // ---- the players, as the recording has them: a token each, wearing its side's colour ----
+  const INK = "#0b0e11", DOING = ["", ", on the ground", ", sliding in", ", body-checking", ", deking", ", shooting"];
+  function tokens() {
+    if (!TK) return "";
+    let out = '<g id="toks" style="display:none"><circle id="own" r="1.12" fill="none" stroke="#ffffff" stroke-width="0.11" style="display:none"/>';
+    for (let n = 0; n < 10; n++) {
+      const side = n < 5 ? 0 : 1, p = n % 5, c = col(side), team = combos[side ? g.away : g.home];
+      out += '<g class="tok"><circle class="halo" r="1.24" fill="none" stroke="#ffffff" stroke-width="0.13" stroke-dasharray="0.42 0.3"/>';
+      if (p === 4) out += '<rect x="-0.66" y="-0.66" width="1.32" height="1.32" rx="0.34" fill="' + c + '" stroke="var(--pitch)" stroke-width="0.09"/><text y="0.29" font-size="0.82" font-weight="700" text-anchor="middle" fill="' + INK + '">G</text>';
+      else out += '<circle r="' + (p ? 0.76 : 0.9) + '" fill="' + c + '" stroke="' + (p ? "var(--pitch)" : "#ffffff") + '" stroke-width="' + (p ? 0.09 : 0.14) + '"/>'
+        + '<g transform="translate(' + (p ? "-0.5 -0.52" : "-0.6 -0.62") + ") scale(" + (p ? 1 / 24 : 1.2 / 24).toFixed(4) + ')" fill="currentColor" style="color:' + INK + '">' + (GLYPH[team[p ? 1 : 0]] || "") + "</g>"
+        + (p ? '<circle cx="0.58" cy="0.56" r="0.36" fill="var(--pitch)" stroke="' + c + '" stroke-width="0.06"/><text x="0.58" y="0.76" font-size="0.56" font-weight="700" text-anchor="middle" fill="#ffffff">' + p + "</text>" : "");
+      out += "</g>";
+    }
+    return out + "</g>";
+  }
+
+  let drawn = [];   // the plays with a mark on the pitch just now
+  let LW = 1;       // lines are drawn in screen pixels: thinner on a small pitch, so a phone's map is not all line
+  function pitch() {
+    const shown = items.filter(visible), order = { pass: 0, touch: 1, deke: 2, tackle: 3, lost: 4, save: 5, shot: 6, goal: 7 };
+    shown.sort((p, q) => (order[p.type] - order[q.type]) || p.t - q.t);
+    const L = "var(--pitch-line)", w = 0.08, box = 5.2, boxY = 6.2;
+    // The roof projects above the far post by the same amount as a ball at crossbar height.
+    const end = s => {
+      const left = dir(s) > 0 ? gx : -gx - depth, top = -halfNet - roof;
+      return '<g transform="translate(' + left + ' 0)" stroke="' + col(s ? 0 : 1) + '" fill="none">'
+        + '<rect y="' + top + '" width="' + depth + '" height="' + (2 * halfNet + roof) + '" fill="currentColor" fill-opacity="0.045" stroke-width="0.14"/>'
+        + '<path d="M0 ' + -halfNet + 'h' + depth + ' M0 ' + (halfNet - roof) + 'h' + depth + '" stroke-width="0.07" opacity="0.45"/></g>';
+    };
+    const svg = '<svg class="pitch onpitch" viewBox="' + (-gx - margin) + " " + (-sy - 1.6) + " " + (2 * (gx + margin)) + " " + (2 * sy + 2.6) + '" role="img" aria-label="Pitch map of the plays listed beside it">'
+      + '<g fill="none" stroke="' + L + '" stroke-width="' + w + '"><rect x="' + -gx + '" y="' + -sy + '" width="' + 2 * gx + '" height="' + 2 * sy + '" rx="1.2"/><line x1="0" y1="' + -sy + '" x2="0" y2="' + sy + '"/><circle cx="0" cy="0" r="3"/>'
+      + '<rect x="' + -gx + '" y="' + -boxY + '" width="' + box + '" height="' + 2 * boxY + '"/><rect x="' + (gx - box) + '" y="' + -boxY + '" width="' + box + '" height="' + 2 * boxY + '"/></g>'
+      + end(0) + end(1)
+      + '<text x="' + (dir(0) > 0 ? -gx + 0.4 : gx - 0.4) + '" y="' + (-sy - 0.45) + '" font-size="0.95" fill="var(--pitch-ink)" text-anchor="' + (dir(0) > 0 ? "start" : "end") + '">' + (dir(0) > 0 ? "home attack →" : "← home attack") + "</text>"
+      + '<text x="' + (dir(1) > 0 ? -gx + 0.4 : gx - 0.4) + '" y="' + (-sy - 0.45) + '" font-size="0.95" fill="var(--pitch-ink)" text-anchor="' + (dir(1) > 0 ? "start" : "end") + '">' + (dir(1) > 0 ? "away attack →" : "← away attack") + "</text>"
+      + '<g id="sbox" style="display:none">' + [0, 1].map(side => { const team = combos[side ? g.away : g.home]; return [0, 1].map(n => '<g transform="translate(' + n2((side ? 1.55 : -3.75) + n * 1.15) + " " + n2(-sy - 1.38) + ') scale(0.0458)" fill="currentColor" style="color:' + col(side) + '">' + (GLYPH[team[n]] || "") + "</g>").join(""); }).join("")
+      + '<text id="sb" x="0" y="' + (-sy - 0.4) + '" font-size="1.1" font-weight="700" fill="#ffffff" text-anchor="middle" style="font-variant-numeric:tabular-nums"></text>'
+      + '<text id="sbt" x="4.5" y="' + (-sy - 0.43) + '" font-size="0.95" fill="var(--pitch-ink)" style="font-variant-numeric:tabular-nums"></text></g>'
+      + shown.map(mark).join("")
+      + '<g id="glow" class="mk"></g>'
+      + '<circle id="ring" r="1.1" fill="none" stroke="#ffffff" stroke-width="0.14" style="display:none"/>'
+      + (TK ? '<polyline id="trail" fill="none" stroke="#ffffff" stroke-width="' + n2(2.4 * LW) + '" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" opacity="0.45" style="display:none"/>' : "")
+      + tokens()
+      + '<ellipse id="shadow" rx="0.4" ry="0.24" fill="#000000" opacity="0.55" style="display:none"/>'
+      + '<g id="flash" transform="translate(0 ' + n2(-sy * 0.52) + ')" style="display:none"><rect id="flashBox" x="-7.4" y="-1.75" width="14.8" height="2.9" rx="0.7" fill="#0b0e11" fill-opacity="0.82" stroke-width="0.16"/><text id="flashText" y="0.38" font-size="1.75" font-weight="800" fill="#ffffff" text-anchor="middle" style="font-variant-numeric:tabular-nums"></text></g>'
+      + '<g id="ball" style="display:none">' + FOOTBALL + "</g></svg>";
+    drawn = shown.filter(it => it.at.length);
+    return svg;
+  }
+  function list() {
+    const shown = items.filter(visible).sort((p, q) => p.t - q.t || p.i - q.i);
+    if (!shown.length) return '<p class="empty">Nothing of that kind in this stretch.</p>';
+    return shown.map(it => '<div class="' + it.cls + '" data-i="' + it.i + '" data-t="' + it.t + '"><time>' + clock(it.t) + "</time><span>" + pico(it.s, it.type === "goal" && !it.shot ? -1 : it.p) + esc(it.text) + "</span></div>").join("");
+  }
+  // The timeline: every shot (home above the line, away below), and the marker that says how far the match has been played.
+  let SW = 1000;   // the timeline's own width in its units: fewer on a narrow screen, so its marks and times stay readable
+  const SH = 118, AX = 54, sx = t => 30 + t * (SW - 50) / Tend;
+  function strip() {
+    const w = win(), shots = items.filter(it => it.k === K.shot), loose = items.filter(it => it.type === "goal" && !it.shot);
+    let s = '<svg viewBox="0 0 ' + SW + " " + SH + '" role="slider" tabindex="0" aria-label="How far through the match" aria-valuemin="0" aria-valuemax="' + Math.round(Tend / 100) + '" aria-valuenow="0">';
+    if (state.slice >= 0) s += '<rect x="' + sx(w[0]).toFixed(1) + '" y="16" width="' + (sx(w[1]) - sx(w[0])).toFixed(1) + '" height="' + (SH - 38) + '" rx="4" fill="var(--wash)"/>';
+    s += '<line x1="30" y1="' + AX + '" x2="' + (SW - 20) + '" y2="' + AX + '" stroke="var(--line2)"/>';
+    for (let t = 0; t < Tend; t += 3000) s += '<line x1="' + sx(t) + '" y1="' + (AX - 4) + '" x2="' + sx(t) + '" y2="' + (AX + 4) + '" stroke="var(--line2)"/><text x="' + sx(t) + '" y="' + (SH - 3) + '" font-size="15" fill="var(--ink2)" text-anchor="middle">' + clock(t) + "</text>";
+    for (const it of shots) {
+      const r = 4 + Math.sqrt(it.e[6] / 1000) * 13, y = it.s ? AX + r + 5 : AX - r - 5, cy = Math.max(r + 5, Math.min(SH - 22 - r, y)), goal = it.e[10] === 0;
+      s += '<g class="tmk" data-i="' + it.i + '"><circle cx="' + sx(it.t).toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + (goal ? col(it.s) : "var(--panel)") + '" stroke="' + col(it.s) + '" stroke-width="2"/>'
+        + (goal ? '<circle cx="' + sx(it.t).toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (r + 3.5).toFixed(1) + '" fill="none" stroke="' + col(it.s) + '" stroke-width="1.5"/>' : "") + "</g>";
+    }
+    for (const it of loose) { const cy = it.s ? AX + 13 : AX - 13;
+      s += '<g class="tmk" data-i="' + it.i + '"><circle cx="' + sx(it.t).toFixed(1) + '" cy="' + cy + '" r="4" fill="' + col(it.s) + '"/><circle cx="' + sx(it.t).toFixed(1) + '" cy="' + cy + '" r="8" fill="none" stroke="' + col(it.s) + '" stroke-width="1.5"/></g>'; }
+    return s + '<g id="head"><line x1="0" y1="12" x2="0" y2="' + (SH - 20) + '" stroke="var(--ink)" stroke-width="2.5"/><rect x="-9" y="0" width="18" height="16" rx="5" fill="var(--ink)"/></g></svg>';
+  }
+  const hs = v.sides.find(r => r.g === g && r.side === 0), as = v.sides.find(r => r.g === g && r.side === 1);
+  function box() {
+    const cols = [["goals", "Goals"], ["assists", "Assists"], ["shots", "Shots"], ["chance", "Expected goals", 2], ["passes_all", "Passes"], ["pa_done", "Completed"], ["pa_key", "Key"], ["perfect_passes", "Perfect"], ["touches", "Touches"],
+      ["tk_tries", "Tackles"], ["tk_landed", "Landed"], ["tk_won", "Won ball"], ["tk_ridden", "Bounced off"], ["shrugs", "Rode"], ["dodges", "Dodged"], ["knocked_down", "Floored"], ["lost_tackle", "Lost to a tackle"], ["lost_other", "Gave away"], ["distance", "Distance", 0]];
+    let s = '<div class="scroll"><table><thead><tr><th>Player</th>' + cols.map(c => "<th>" + c[1] + "</th>").join("") + "</tr></thead><tbody>";
+    for (const side of [0, 1]) {
+      for (let p = 0; p < 4; p++) { const row = g.P[side * 5 + p]; s += "<tr><td>" + pico(side, p) + esc(who(side, p)) + "</td>" + cols.map(c => "<td>" + (c[2] !== undefined ? row[F[c[0]]].toFixed(c[2]) : row[F[c[0]]]) + "</td>").join("") + "</tr>"; }
+      const k = g.P[side * 5 + 4];
+      s += "<tr><td>" + dot(side) + "Goalie</td><td colspan=\"" + cols.length + '" style="text-align:left" class="dim">faced ' + k[F.faced] + " on target, let in " + k[F.conceded] + "</td></tr>";
+    }
+    return s + "</tbody></table></div>";
+  }
+  const near3 = items.filter(it => it.k === K.shot && it.e[10] !== 0).sort((p, q) => (q.e[10] === 2) - (p.e[10] === 2) || q.e[6] - p.e[6]).slice(0, 3);
+  const moments = items.filter(it => (it.k === K.shot && it.goal) || (it.type === "goal" && !it.shot))
+    .map(it => ({ it, s: it.goal ? it.goal.s : it.s, text: "Goal, " + (it.goal || it).score + ": " + (it.goal ? who(it.s, it.p) : "in off a player") }))
+    .concat(near3.map(it => ({ it, s: it.s, text: who(it.s, it.p) + ", " + (it.e[6] / 10).toFixed(0) + "% chance, " + SHOT[it.e[10]] })))
+    .sort((p, q) => p.it.t - q.it.t);
+  const others = versions.filter(o => o.label !== v.label && o.byIndex && o.byIndex[g.i]).map(o => '<button class="chip" data-version="' + esc(o.label) + '">' + esc(o.title) + ": " + o.byIndex[g.i].s0 + "–" + o.byIndex[g.i].s1 + "</button>").join("");
+  const kinds = [["goal", "Goals"], ["shot", "Shots"], ["pass", "Passes"], ["tackle", "Tackles"], ["lost", "Ball lost"], ["save", "Saves"], ["deke", "Dekes"], ["touch", "Touches"]];
+  const sw = (inner) => '<svg width="20" height="20" viewBox="-1.25 -1.25 2.5 2.5" aria-hidden="true">' + inner + "</svg>";
+  const band = c => ["0.66", "0.4", "0.17"].map((w, n) => '<path d="M-0.95 0.45L0.95 -0.45" stroke="' + [c, "var(--pitch)", "var(--pitch-ink)"][n] + '" stroke-width="' + w + '" stroke-linecap="round"/>').join("");
+  const local = (name, options, on) => '<span class="seg" role="group">' + options.map(o => '<button data-' + name + '="' + o[0] + '" class="' + (String(o[0]) === String(on) ? "on" : "") + '">' + esc(o[1]) + "</button>").join("") + "</span>";
+  const teamLabel = (side, team) => pair(side) + (personal ? esc(comboName(team)) + " (" + controls(g, side) + ")"
+    : '<a href="' + teamHash(team) + '">' + esc(comboName(team)) + "</a>");
+  const G = "var(--pitch-ink)";
+  view.innerHTML = '<section class="panel"><div class="dim">' + esc(personal && g.local.mode === "online" ? "Online match" : v.title) + (personal ? " · " + esc(playedAt(g)) : " · match " + (g.i + 1) + " · seed " + g.seed) + " · " + clock(g.time * 100) + " played" + (g.ot ? (g.capped ? ", level after extra time" : ", settled in extra time") : "") + "</div>"
+    + '<div class="score"><span>' + teamLabel(0, g.home) + "</span>" + g.s0 + " – " + g.s1 + "<span>" + teamLabel(1, g.away) + "</span></div>"
+    + '<div class="statline" style="margin-top:6px"><span>Shots ' + S(hs, "shots") + " : " + S(as, "shots") + "</span><span>Expected goals " + S(hs, "chance").toFixed(2) + " : " + S(as, "chance").toFixed(2) + "</span><span>Possession " + S(hs, "possession").toFixed(0) + "s : " + S(as, "possession").toFixed(0) + "s</span><span>Passes completed " + fmt(M.comp.f(agg([hs])), M.comp) + " : " + fmt(M.comp.f(agg([as])), M.comp) + "</span><span>Tackles that won the ball " + S(hs, "tk_won") + " : " + S(as, "tk_won") + "</span>"
+    + (personal ? '</div><div class="dim" style="margin-top:10px">' + esc(g.local.rules)
+      + ' · Roles ' + (g.local.roles ? "on" : "off") + ' · Build ' + esc(g.local.build) + '</div>'
+      : '<span><a href="' + vsHash(combos[g.home], combos[g.away]) + '">All matches between these two</a></span></div>')
+    + (others ? '<div class="row" style="margin:10px 0 0"><span class="dim">The same match in</span><span class="chips">' + others + "</span></div>" : "") + "</section>"
+    + '<section class="panel"><h2>What happened, and where</h2><p class="sub">Press Play, or drag the marker along the timeline, to run the match through; the space bar plays and pauses, and the left and right arrows step from one play to the next. Choose a play in the list to go to its moment. Point anywhere on the pitch to read the plays nearest the pointer. A highlight plays the six seconds up to its moment at real speed.</p>'
+    + '<div class="row"><span class="chips">' + kinds.map(k => '<button class="chip' + (state.kinds[k[0]] ? " on" : "") + '" data-kind="' + k[0] + '" aria-pressed="' + (state.kinds[k[0]] ? "true" : "false") + '">' + k[1] + "</button>").join("") + "</span>"
+    + local("side", [[-1, "Both teams"], [0, "Home"], [1, "Away"]], state.side) + local("slice", [[-1, "Whole match"]].concat(slices.map((s, i) => [i, clock(s[0]) + "–" + clock(s[1])])), state.slice) + "</div>"
+    + (moments.length ? '<div class="row"><span class="dim">Highlights</span><span class="chips">' + moments.map(m => '<button class="chip" data-clip="' + m.it.i + '">' + pico(m.s, m.it.type === "goal" ? -1 : m.it.p) + "<b>" + clock(m.it.t) + "</b> " + esc(m.text) + "</button>").join("") + "</span></div>" : "")
+    + '<div class="gamegrid"><div><div id="pitch"></div><div id="now" class="now" aria-live="off"></div>'
+    + '<div class="row transport"><button class="btn" id="playBtn"></button><span class="dim">Speed</span>' + local("speed", [[0.5, "½×"], [1, "1×"], [2, "2×"], [4, "4×"], [8, "8×"]], state.speed)
+    + '<span class="seg" role="group"><button id="prevBtn" title="To the play before">‹ Play</button><button id="nextBtn" title="To the next play">Play ›</button></span>'
+    + '<span id="clock" class="dim" aria-live="off"></span><button class="chip" id="allBtn">Show it all</button></div>'
+    + '<div id="strip"></div>'
+    + '<div class="legend"><span><span class="onpitch">' + pair(0) + "</span>" + esc(comboName(g.home)) + ', home</span><span><span class="onpitch">' + pair(1) + "</span>" + esc(comboName(g.away)) + ', away</span></div><details class="key"' + (window.innerWidth > 860 ? " open" : "") + '><summary>What the marks mean</summary><div class="legend">'
+    + (TK ? "<span>" + sw('<circle r="0.8" fill="' + G + '" stroke="#ffffff" stroke-width="0.16"/>') + "captain</span><span>" + sw('<circle r="0.68" fill="' + G + '"/>') + "sidekick, numbered 1 to 3</span><span>" + sw('<rect x="-0.62" y="-0.62" width="1.24" height="1.24" rx="0.3" fill="' + G + '"/>') + "goalie</span>"
+      + "<span>" + sw('<circle r="0.5" fill="' + G + '"/><circle r="0.98" fill="none" stroke="#ffffff" stroke-width="0.14"/>') + "has the ball</span><span>" + sw('<circle r="0.5" fill="' + G + '"/><circle r="0.98" fill="none" stroke="#ffffff" stroke-width="0.14" stroke-dasharray="0.4 0.3"/>') + "sliding or body-checking</span><span>" + sw('<circle r="0.68" fill="' + G + '" opacity="0.4"/>') + "on the ground</span>" : "")
+    + "<span>" + sw('<circle r="0.45" fill="' + G + '"/><circle r="0.85" fill="none" stroke="' + G + '" stroke-width="0.2"/>') + "goal</span><span>" + sw('<circle r="0.6" fill="none" stroke="' + G + '" stroke-width="0.3"/>') + "shot saved (bigger = better chance)</span><span>" + sw('<circle r="0.6" fill="none" stroke="' + G + '" stroke-width="0.12"/>') + "shot missed or blocked</span>"
+    + "<span>" + sw('<path d="M-0.95 0.45L0.75 -0.36" stroke="' + G + '" stroke-width="0.2" stroke-linecap="round"/><polygon points="1,-0.48 0.5,-0.55 0.7,-0.1" fill="' + G + '"/>') + "pass along the ground (dashed = lost)</span>"
+    + "<span>" + sw('<path d="M-0.95 0.6Q-0.6 -1.1 0.95 0.2" fill="none" stroke="' + G + '" stroke-width="0.2" stroke-linecap="round"/>') + "lob or chip: the ball in the air</span>"
+    + "<span>" + sw(band("var(--perfect)")) + "perfect pass</span><span>" + sw(band("var(--power)")) + "full-power shot</span>"
+    + "<span>" + sw('<polygon points="0,-0.8 0.8,0.6 -0.8,0.6" fill="' + G + '"/>') + "tackle landed (pale = off the ball)</span><span>" + sw('<polygon points="0,-0.8 0.8,0.6 -0.8,0.6" fill="none" stroke="' + G + '" stroke-width="0.15"/><circle cy="0.2" r="0.2" fill="' + G + '"/>') + "tackle bounced off</span>"
+    + "<span>" + sw('<path d="M-0.6 -0.6L0.6 0.6M-0.6 0.6L0.6 -0.6" stroke="' + G + '" stroke-width="0.25"/>') + "ball lost</span></div></details>"
+    + (plain ? '<p class="note">' + (caps[0] === caps[1] ? "Both sides have " + esc(nm(caps[0])) + ", so" : esc(nm(caps[0])) + "’s colour and " + esc(nm(caps[1])) + "’s are too alike to tell apart on a pitch, so") + " the away side is drawn without a colour.</p>" : "")
+    + '</div><div class="plays" id="plays" tabindex="0" aria-label="Play by play"></div></div>'
+    + '<p class="note">' + (TK
+      ? "The players and the ball are where the game had them, recorded ten times a second. A pass or a shot is drawn along the ball’s own path and grows as the ball travels; a ball in the air is drawn higher up the map with its shadow under it, so a lob is an arc. Point at a line to light the whole of it, or at a player to see who it is. Plays older than eight seconds fade."
+      : "This version was played before the game recorded where the players were, so only the ball is shown. A line runs from where the ball was played to where the next player touched it, or to where it was sent when nobody did; a lob or a chip is an arc and everything else is straight (a chipped shot is told apart only in versions played since the game began reporting it). The ball runs along those lines, and straight between the other touches, which is close to its path but not the path itself. Point at a line to light the whole of it. Plays older than eight seconds fade.")
+    + "</p></section>"
+    + '<section class="panel"><h2>The ten players</h2>' + box() + "</section>";
+
+  // ---- playing it through ----
+  const $ = sel => view.querySelector(sel);
+  const ICON = { play: '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M1 0.5L10.5 6L1 11.5Z" fill="currentColor"/></svg>', pause: '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M1 0.5H4V11.5H1ZM7 0.5H10V11.5H7Z" fill="currentColor"/></svg>' };
+  let playT = Tend, playing = false, raf = 0, stamp = 0, marks = [], rows = [], tokEls = [], lastRow = null, button = "", clipEnd = Infinity, hold = 0, flashed = null, nowRow = null;
+  function applyTime() {
+    const w = win(), live = playT < w[1];
+    for (const m of marks) {
+      const st = m.t > playT ? 0 : live && playT - m.t > 800 ? 1 : 2;
+      if (st !== m.st) { m.st = st; m.el.style.display = st ? "" : "none"; m.el.style.opacity = st === 1 ? (TK ? "0.16" : "0.32") : ""; }
+      if (m.lns.length) {   // a pass or a shot grows with the ball while it is on its way
+        const fly = live && st !== 0 && playT < m.it.t1;
+        if (fly || m.part) { const d = dOf(m.it.path, fly ? playT : undefined); for (const el of m.lns) el.setAttribute("d", d); if (m.hd) m.hd.style.display = fly ? "none" : ""; m.part = fly; }
+      }
+    }
+    let latest = null;
+    for (const r of rows) { const on = r.t <= playT; if (on !== r.on) { r.on = on; r.el.classList.toggle("later", !on); } if (on) latest = r; }
+    const cur = live ? latest : null;
+    if (cur !== lastRow) {   // the list follows the match: the play that is on is marked and kept in the middle
+      if (lastRow) lastRow.el.classList.remove("cur");
+      lastRow = cur;
+      if (cur) { cur.el.classList.add("cur"); const list = $("#plays"); list.scrollTop = Math.max(0, cur.el.offsetTop - (list.clientHeight - cur.el.offsetHeight) / 2); }
+    }
+    const at = live ? ballAt(playT) : null;
+    const toks = $("#toks");
+    let held = null;
+    if (toks) {   // the players, and a ring on whoever has the ball
+      toks.style.display = live ? "" : "none";
+      const own = $("#own"), trail = $("#trail");
+      let tail = "";
+      if (live) {
+        const i = trackIndex(playT), o = TK.owner[i];
+        tokEls.forEach((el, p) => {
+          const a = playerTracked(p, playT, i), cls = "tok" + (a[2] ? " s" + a[2] : "");
+          el.setAttribute("transform", "translate(" + a[0].toFixed(2) + " " + a[1].toFixed(2) + ")");
+          if (el.getAttribute("class") !== cls) el.setAttribute("class", cls);
+          if (p === o) held = a;
+        });
+        if (!held) {   // the ball's last half second, while nobody has it
+          let last = null;
+          for (let k = 5; k >= 0 && tail !== null; k--) { const b = ballAt(Math.max(0, playT - k * 10)); if (last && Math.hypot(b.x - last.x, b.gy - last.gy) > 9) tail = null; else { tail += b.x.toFixed(2) + "," + b.y.toFixed(2) + " "; last = b; } }
+        }
+      }
+      own.style.display = held ? "" : "none";
+      if (held) { own.setAttribute("cx", held[0].toFixed(2)); own.setAttribute("cy", held[1].toFixed(2)); }
+      trail.style.display = tail ? "" : "none";
+      if (tail) trail.setAttribute("points", tail);
+    }
+    const ball = $("#ball"), shadow = $("#shadow");
+    if (at && held) {   // at a player's feet the ball sits on the token's edge, so that it does not hide who has it
+      const dx = at.x - held[0], dy = at.y - held[1], d = Math.hypot(dx, dy);
+      if (d < 0.95) { at.x = held[0] + (d > 0.05 ? dx / d : 0.7) * 0.95; at.y = held[1] + (d > 0.05 ? dy / d : 0.7) * 0.95; }
+    }
+    if (ball) { ball.style.display = at ? "" : "none"; if (at) ball.setAttribute("transform", "translate(" + at.x.toFixed(2) + " " + at.y.toFixed(2) + ") scale(" + ((TK ? 0.6 : 1) * (1 + Math.min(8, at.z) * 0.09)).toFixed(2) + ")"); }
+    if (shadow) { const up = !!(at && TK && at.z > 0.2); shadow.style.display = up ? "" : "none"; if (up) { shadow.setAttribute("cx", at.x.toFixed(2)); shadow.setAttribute("cy", at.gy.toFixed(2)); } }
+    const flash = $("#flash"), scored = live ? goals.find(it => playT >= it.t && playT - it.t < 220) : null;
+    if (flash && scored !== flashed) {
+      flashed = scored; flash.style.display = scored ? "" : "none";
+      if (scored) { $("#flashText").textContent = "GOAL  " + scored.score; $("#flashBox").setAttribute("stroke", col(scored.s)); }
+    }
+    const nowKey = live && latest ? latest.el : null, now = $("#now");
+    if (now && nowKey !== nowRow) { nowRow = nowKey; now.innerHTML = nowKey ? "<b>" + clock(latest.t) + "</b> " + nowKey.querySelector("span").innerHTML : ""; }
+    if (lit && lit.t > playT) hot(-1);
+    const sb = $("#sb"), sbox = $("#sbox"), board = live ? scoreAt(playT) : "";
+    if (sbox) sbox.style.display = live ? "" : "none";
+    if (sb && sb.textContent !== board) sb.textContent = board;
+    const sbt = $("#sbt"), tick = live ? clock(playT) : "";
+    if (sbt && sbt.textContent !== tick) sbt.textContent = tick;
+    const head = $("#head");
+    if (head) head.setAttribute("transform", "translate(" + sx(playT).toFixed(1) + " 0)");
+    const slider = $("#strip svg");
+    if (slider) { slider.setAttribute("aria-valuenow", Math.round(playT / 100)); slider.setAttribute("aria-valuetext", clock(playT)); }
+    $("#clock").textContent = live ? clock(playT) + " of " + clock(w[1]) : "All of " + (state.slice < 0 ? "the match" : "this stretch") + " is showing";
+    const want = playing ? "pause" : "play";
+    if (want !== button) { button = want; $("#playBtn").innerHTML = ICON[want] + (playing ? "Pause" : "Play"); }
+    $("#allBtn").disabled = !live;
+  }
+  function redraw() {
+    const w = win();
+    SW = Math.max(480, Math.min(1000, Math.round(($("#strip").clientWidth || 760) * 1.3)));
+    LW = Math.max(0.55, Math.min(1, ($("#pitch").clientWidth || 760) / 760));
+    $("#pitch").innerHTML = pitch(); $("#plays").innerHTML = list(); $("#strip").innerHTML = strip();
+    marks = [...view.querySelectorAll("#pitch .mk[data-i]")].map(el => ({ el, it: byI[el.dataset.i], t: byI[el.dataset.i].t, lns: [...el.querySelectorAll(".ln")], hd: el.querySelector(".hd") }));
+    tokEls = [...view.querySelectorAll("#pitch .tok")];
+    rows = [...view.querySelectorAll("#plays [data-i]")].map(el => ({ el, t: +el.dataset.t }));
+    playT = Math.max(w[0], Math.min(w[1], playT)); lastRow = null; flashed = null; nowRow = null;
+    applyTime();
+  }
+  function frame(now) {
+    if (!playing) return;
+    if (now < hold) { stamp = now; raf = requestAnimationFrame(frame); return; }   // a goal has just gone in
+    const w = win(), before = playT, fast = clipEnd < Infinity ? 1 : state.speed;
+    playT += Math.min(100, now - stamp) * 0.1 * fast; stamp = now;
+    const goal = goals.find(it => it.t > before && it.t <= playT);
+    if (goal) { playT = goal.t; hold = now + (fast > 2 ? 450 : 1300); }
+    if (playT >= clipEnd) { playT = clipEnd; clipEnd = Infinity; playing = false; }
+    if (playT >= w[1]) { playT = w[1]; playing = false; }
+    applyTime();
+    if (playing) raf = requestAnimationFrame(frame);
+  }
+  function play(on) {
+    const w = win();
+    cancelAnimationFrame(raf);
+    playing = on;
+    hold = 0;
+    if (on) { if (playT >= w[1] - 1) playT = w[0]; stamp = performance.now(); raf = requestAnimationFrame(frame); }
+    applyTime();
+  }
+  const step = dir => {
+    play(false);
+    // With the whole match showing, the next play is the first one and the play before is the last.
+    const w = win(), from = playT >= w[1] ? (dir > 0 ? w[0] - 2 : w[1] + 2) : playT;
+    let r = null;
+    if (dir > 0) r = rows.find(q => q.t > from + 1); else for (const q of rows) if (q.t < from - 1) r = q;
+    seek(r ? r.t : dir > 0 ? Infinity : w[0]);
+    if (r) hot(+r.el.dataset.i);
+  };
+  const keys = ev => {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const el = ev.target, tag = el && el.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "A" || (el.closest && el.closest("#strip, #plays"))) return;
+    if (ev.key === " ") { clipEnd = Infinity; play(!playing); }
+    else if (ev.key === "ArrowRight") step(1);
+    else if (ev.key === "ArrowLeft") step(-1);
+    else return;
+    ev.preventDefault();
+  };
+  document.addEventListener("keydown", keys);
+  stopClock = () => { playing = false; cancelAnimationFrame(raf); document.removeEventListener("keydown", keys); };
+  const seek = t => { const w = win(); clipEnd = Infinity; playT = Math.max(w[0], Math.min(w[1], t)); applyTime(); };
+  const stripBox = $("#strip");
+  const seekTo = ev => { const r = stripBox.querySelector("svg").getBoundingClientRect(); seek(((ev.clientX - r.left) * SW / r.width - 30) * Tend / (SW - 50)); };
+  let dragging = false;
+  stripBox.onpointerdown = ev => { if (ev.button) return; dragging = true; stripBox.setPointerCapture(ev.pointerId); tip.style.display = "none"; seekTo(ev); const svg = stripBox.querySelector("svg"); if (svg) svg.focus({ preventScroll: true }); ev.preventDefault(); };
+  stripBox.onpointermove = ev => { if (dragging) seekTo(ev); };
+  stripBox.onpointerup = stripBox.onpointercancel = () => { dragging = false; };
+  stripBox.onkeydown = ev => {
+    const w = win(), step = ev.key === "ArrowRight" ? 100 : ev.key === "ArrowLeft" ? -100 : 0;
+    if (step) seek(playT + step); else if (ev.key === "Home") seek(w[0]); else if (ev.key === "End") seek(w[1]); else if (ev.key === " ") play(!playing); else return;
+    ev.preventDefault();
+  };
+
+  // ---- pointing at the pitch: the nearest plays to the pointer, however crowded ----
+  const ring = () => $("#ring");
+  let lit = null;   // the play that is lit up
+  const hot = (i, spot) => {
+    const it = byI[i], r = ring(), glow = $("#glow");
+    view.querySelectorAll(".plays .hot").forEach(el => el.classList.remove("hot"));
+    if (glow) glow.innerHTML = "";
+    if (r) r.style.display = "none";
+    lit = it || null;
+    if (!it && spot && r) { r.setAttribute("cx", spot[0]); r.setAttribute("cy", spot[1]); r.style.display = ""; }
+    if (!it || !r) return null;
+    if (it.path && glow) {
+      // The whole of a pass or a shot lights up: a white line under a second drawing of it.
+      const shot = it.k === K.shot, outlined = shot ? it.e[9] >= 99 : it.e[12], base = shot ? (it.e[10] === 0 ? 2.2 : 1.3) : 1.8;
+      glow.innerHTML = '<path d="' + dOf(it.path) + '" fill="none" stroke="#ffffff" stroke-width="' + n2((base + (outlined ? 4.2 : 0) + 5) * LW) + '" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>' + inner(it);
+    } else {
+      const at = spot || it.at[0] || [it.x, it.y];
+      r.setAttribute("cx", at[0]); r.setAttribute("cy", at[1]); r.style.display = "";
+    }
+    const row = $('.plays [data-i="' + i + '"]');
+    if (row) row.classList.add("hot");
+    return row;
+  };
+  function near(ev) {
+    const svg = $("#pitch svg"), m = svg && svg.getScreenCTM();
+    if (!m) return [];
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(m.inverse()), reach = Math.max(0.9, 16 / (m.a || 1)), out = [];
+    for (const it of drawn) {
+      if (it.t > playT) continue;
+      let best = 1e9, spot = null;
+      for (const q of it.at) { const d = Math.hypot(q[0] - p.x, q[1] - p.y); if (d < best) { best = d; spot = q; } }
+      if (best <= reach) out.push({ it, d: best, spot });
+    }
+    out.sort((x, y) => x.d - y.d);
+    // While the match is part-way through, a player under the pointer comes first: who it is.
+    if (TK && playT < win()[1]) {
+      const i = trackIndex(playT), found = [];
+      for (let n = 0; n < 10; n++) {
+        const a = playerTracked(n, playT, i), d = Math.hypot(a[0] - p.x, a[1] - p.y), side = n < 5 ? 0 : 1;
+        if (d <= 0.95) found.push({ it: { i: "p" + n, t: playT, s: side, p: n % 5, text: who(side, n % 5).replace(/^the /, "The ") + (TK.owner[i] === n ? ", with the ball" : "") + (DOING[a[2]] || "") }, d, spot: [a[0], a[1]] });
+      }
+      found.sort((x, y) => y.d - x.d).forEach(f => out.unshift(f));
+    }
+    return out;
+  }
+  const place = ev => { tip.style.left = Math.max(4, Math.min(window.innerWidth - tip.offsetWidth - 8, ev.clientX + 14)) + "px"; tip.style.top = Math.max(4, Math.min(window.innerHeight - tip.offsetHeight - 8, ev.clientY + 14)) + "px"; };
+  let tipKey = "", pickKey = "", turn = 0;
+  function showTip(found, ev, first) {
+    if (!found.length) { tip.style.display = "none"; tipKey = ""; return; }
+    const shown = found.slice(0, 5), key = shown.map(c => c.it.i).join(",") + "/" + first;
+    if (key !== tipKey) {
+      tipKey = key;
+      tip.innerHTML = shown.map((c, n) => '<div class="' + (n === first ? "first" : "") + '"><b>' + clock(c.it.t) + "</b> " + pico(c.it.s, c.it.type === "goal" && !c.it.shot ? -1 : c.it.p) + esc(c.it.text) + "</div>").join("")
+        + (found.length > shown.length ? '<div class="more">and ' + (found.length - shown.length) + " more close by</div>" : shown.length > 1 ? '<div class="more">select again to step through these</div>' : "");
+    }
+    tip.style.display = "block"; place(ev);
+  }
+  view.onmousemove = ev => {
+    if (dragging) return;
+    const tm = ev.target.closest(".tmk");
+    if (ev.target.closest("#pitch")) {
+      const found = near(ev);
+      if (!found.length) { tip.style.display = "none"; tipKey = ""; hot(-1); return; }
+      const first = found.slice(0, 5).map(c => c.it.i).join(",") === pickKey ? turn : 0;
+      hot(found[first].it.i, found[first].spot); showTip(found, ev, first);
+    } else if (tm && byI[tm.dataset.i]) { const it = byI[tm.dataset.i]; showTip([{ it }], ev, 0); }
+    else { tip.style.display = "none"; tipKey = ""; }
+  };
+  view.onmouseleave = () => { tip.style.display = "none"; tipKey = ""; };
+  $("#pitch").onmouseleave = () => hot(-1);
+  view.onmouseover = ev => { const row = ev.target.closest(".plays [data-i]"); if (row) hot(+row.dataset.i); };
+  const press = (btn, attr) => { btn.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === btn)); return +btn.getAttribute(attr); };
+  view.onclick = ev => {
+    const t = ev.target, kind = t.closest("[data-kind]"), ver = t.closest("[data-version]"), side = t.closest("[data-side]"), slice = t.closest("[data-slice]"), speed = t.closest("[data-speed]");
+    if (t.closest("#pitch")) {
+      const found = near(ev);
+      if (!found.length) return;
+      const key = found.slice(0, 5).map(c => c.it.i).join(",");
+      turn = key === pickKey ? (turn + 1) % Math.min(found.length, 5) : 0; pickKey = key;
+      const row = hot(found[turn].it.i, found[turn].spot);
+      if (row) row.scrollIntoView({ block: "nearest" });
+      showTip(found, ev, turn);
+    }
+    else if (t.closest(".plays [data-i]")) { const row = t.closest(".plays [data-i]"); play(false); seek(+row.dataset.t); hot(+row.dataset.i); }
+    else if (kind) { state.kinds[kind.dataset.kind] = state.kinds[kind.dataset.kind] ? 0 : 1; kind.classList.toggle("on"); kind.setAttribute("aria-pressed", state.kinds[kind.dataset.kind] ? "true" : "false"); redraw(); }
+    else if (side) { state.side = press(side, "data-side"); redraw(); }
+    else if (slice) { play(false); state.slice = press(slice, "data-slice"); playT = Infinity; redraw(); }
+    else if (speed) state.speed = press(speed, "data-speed");
+    else if (t.closest("[data-clip]")) clip(byI[+t.closest("[data-clip]").dataset.clip]);
+    else if (t.closest("#playBtn")) { clipEnd = Infinity; play(!playing); }
+    else if (t.closest("#allBtn")) { play(false); seek(Infinity); }
+    else if (t.closest("#nextBtn")) step(1);
+    else if (t.closest("#prevBtn")) step(-1);
+    else if (ver) { state.cur = ver.dataset.version; pickCmp(); render(); }
+  };
+  // A highlight: the whole match on the map, played from six seconds before the moment to two and a half after it.
+  function clip(it) {
+    if (!it) return;
+    play(false);
+    if (state.slice >= 0) { state.slice = -1; view.querySelectorAll("[data-slice]").forEach(b => b.classList.toggle("on", b.dataset.slice === "-1")); redraw(); }
+    // From six seconds before; a goal's ends as the ball goes in (the clock holds there), a chance's a moment after it.
+    playT = Math.max(0, it.t - 600); clipEnd = it.goal ? it.goal.t : it.type === "goal" ? it.t : (it.t1 || it.t) + 150;
+    play(true); hot(it.i);
+  }
+  redraw();
+}
+
+// ---- which section, and the controls every section shares ----
+let drawing = 0;
+function render() {
+  header();
+  if (stopClock) { stopClock(); stopClock = null; }
+  view.onmouseover = view.onmousemove = view.onmouseleave = view.onclick = null;
+  tip.style.display = "none";
+  const hash = location.hash.slice(1) || "teams", mine = ++drawing;
+  const parts = hash.split("-");
+  const job = personal ? viewHistory(parts[0] === "game" ? hash.slice(5) : "") : parts[0] === "versions" ? viewVersions() : parts[0] === "players" ? viewPlayers() : parts[0] === "vs" ? viewVs(parts.slice(1))
+    : parts[0] === "game" ? viewGame(+parts[1]) : viewTeams();
+  job.catch(err => { if (mine === drawing) view.innerHTML = '<section class="panel"><p class="empty">' + esc(err.message) + ". The data folder should sit beside this page.</p></section>"; });
+}
+document.addEventListener("click", ev => {
+  const set = ev.target.closest("[data-set]"), sort = ev.target.closest("[data-sort]"), go = ev.target.closest("[data-go]");
+  if (set) { state[set.dataset.set] = set.dataset.v; if (set.dataset.set === "cur") pickCmp(); render(); }
+  else if (sort) { if (state.teamSort === sort.dataset.sort) state.teamDir = -state.teamDir; else { state.teamSort = sort.dataset.sort; state.teamDir = -1; } render(); }
+  else if (go && !ev.target.closest("a")) location.hash = go.dataset.go;
+});
+document.addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target.matches && ev.target.matches("tr[data-go]")) location.hash = ev.target.dataset.go; });
+document.addEventListener("change", ev => { const name = ev.target.dataset && ev.target.dataset.select; if (name) { state[name] = ev.target.value; if (name === "cmp") state.cmpChosen = true; render(); } });
+window.addEventListener("hashchange", () => { state.slice = -1; window.scrollTo(0, 0); render(); });
+// The captains' colours differ between the light and dark themes, so a match is drawn again when the theme changes.
+if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+render();
+})();
+</script>
+</body>
+</html>

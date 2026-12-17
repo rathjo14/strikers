@@ -102,6 +102,9 @@ int main()
     check(rejects([](OnlineMatchDesc* x) { x->pauseAllowed = 2; }, "pauseAllowed"), "pauseAllowed");
     check(rejects([](OnlineMatchDesc* x) { x->reserved[18] = 1; }, "reserved"), "reserved");
 
+    check(rejects([](OnlineMatchDesc* x) { x->protocol = 5; }, "protocol"), "Alpha 1 rejected");
+    check(rejects([](OnlineMatchDesc* x) { x->roleRevision++; }, "roleRevision"), "role mismatch");
+
     // Round trip and byte offsets.
     d.build = 0x11223344u;
     d.seed = 0xA1B2C3D4u;
@@ -113,6 +116,7 @@ int main()
     check(wire[0] == ONLINE_PROTOCOL_VERSION && wire[1] == 0, "protocol little-endian");
     check(wire[2] == 180 && wire[3] == 0, "gameTime at 2");
     check(wire[4] == 0x44 && wire[7] == 0x11, "build at 4");
+    check(wire[12] == ONLINE_ROLE_REVISION && wire[15] == 0, "role revision at 12");
     check(wire[16] == 0xD4 && wire[19] == 0xA1, "seed at 16");
     check(wire[20] == 3 && wire[21] == 2, "teams at 20");
     check(wire[25] == 1 && wire[24] == 0xFF, "padSide at 24");

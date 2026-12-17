@@ -243,6 +243,28 @@ QVector<Setting> makeGame()
                QStringLiteral("Every stadium, team and cup mode available.")));
 
     v.push_back(toggle(
+        "check_updates", "game", Text::tr("Game updates"), "1",
+        Text::tr("Check for updates at startup"),
+        Text::tr("When a new version is available, press U on the menu to open its release page."),
+        QStringLiteral("Desktop checks for compatible releases on GitHub at startup. U opens "
+                       "the release while a notice is visible. Set to 0 to skip the network check.")));
+
+    v.push_back(toggle(
+        "match_history", "game", Text::tr("Match history"), "1",
+        Text::tr("Save completed matches and replays"),
+        Text::tr("Turn this off to disable recording and the bundled Match Lab helper."),
+        QStringLiteral("Save completed Grudge Matches and linked online games. Linked players "
+                       "share results and replays. Set to 0 to disable recording and the helper.")));
+#ifdef _WIN32
+    v.push_back(toggle(
+        "match_lab", "game", Text::tr("Match Lab"), "1",
+        Text::tr("Enable optional controller sign-in"),
+        Text::tr("Press F8 on the main menu. Linked controllers share results and replays. Requires match history."),
+        QStringLiteral("The Windows ZIP includes Match Lab. F8 opens it on the main menu. "
+                       "Set to 0 to play locally without starting the bundled helper.")));
+#endif
+
+    v.push_back(toggle(
         "discord", "discord", Text::tr("Discord (Rich Presence)"), "1",
         Text::tr("Show game activity on Discord"),
         Text::tr(

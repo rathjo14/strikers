@@ -11,7 +11,10 @@ extern "C" {
 
 struct PADStatus;
 
-#define ONLINE_PROTOCOL_VERSION 5
+// This fork requires V6 roles. Alpha 1 and upstream lack the role agreement.
+// Bump the revision when stat tables, multipliers or role rules change.
+#define ONLINE_PROTOCOL_VERSION 106
+#define ONLINE_ROLE_REVISION 6u
 
 #define ONLINE_MAX_MACHINES 4
 #define ONLINE_MAX_SLOTS 4
@@ -64,9 +67,9 @@ typedef struct OnlineMatchDesc
 {
     uint16_t protocol;          // ONLINE_PROTOCOL_VERSION
     uint16_t gameTime;          // seconds: 120, 180, 240, 300, 600, 900, 1200, 1800, 2700 or 3600
-    uint32_t build;             // hash of the version string, binary family and protocol
+    uint32_t build;             // hash of version, protocol and role revision
     uint32_t dataFamily;        // hash of the simulation data and parsed settings
-    uint32_t reserved0;         // zero
+    uint32_t roleRevision;      // ONLINE_ROLE_REVISION, all five V6 rules enabled
     uint32_t seed;              // gameplay RNG seed at BeginGame
     int8_t   team[2];           // eTeamID 0-8, home then away
     int8_t   sidekick[2];       // eSidekickID 0-3

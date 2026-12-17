@@ -3,6 +3,7 @@
 #include "port/lockstep.h"
 #include "port/determinism.h"
 #include "port/online.h"
+#include "port/match_report.h"
 #include "port/region.h"
 #include "port/rollback.h"
 #include "port/simhash.h"
@@ -442,6 +443,8 @@ extern "C" void PortSimHoldEvent(EventManager* manager, Event* event)
 
 static void dispatch_sim_event(EventManager* manager, Event* event)
 {
+    if (s_online)
+        PortMatchReportEvent(event->m_uEventID, &event->m_data);
     EventHandler* handler = nlDLRingGetStart(manager->m_handlers);
     if (handler == NULL)
         return;
@@ -930,6 +933,7 @@ bool online_end_due(unsigned int last)
 void online_end(unsigned int last, uint64_t hash)
 {
     s_ended = 1;
+    PortMatchReportOnlineEnd(last, hash);
     PortOnlineMatchEnded();
     OSReport("[online] last tick t=%u, hash %016llx\n", last, (unsigned long long)hash);
     OSReport("[online] rollbacks %u, %u ticks replayed, deepest %u, slowest %.2f ms\n", s_rollbacks,
