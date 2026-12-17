@@ -6,7 +6,7 @@
 #include <netfw.h>
 #include <wrl/client.h>
 #include <chrono>
-#include <future>
+#include <atomic>
 #include <cwchar>
 
 namespace
@@ -81,6 +81,25 @@ bool hasBlock(const wchar_t* exe, unsigned port)
     }
     return false;
 }
+// One outstanding query. The UI owns the port until the worker posts a result.
+struct Query {
+    unsigned port = 0;
+    std::atomic<int> result{0}; // -1 pending, 0 clear or unknown, 1 possible block
+};
+
+void CALLBACK checkRules(PTP_CALLBACK_INSTANCE, void* context)
+{
+    auto& query = *static_cast<Query*>(context);
+    wchar_t path[32768];
+    DWORD n = GetModuleFileNameW(nullptr, path, 32768);
+    bool blocked = false;
+    if (n && n < 32768 && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
+    {
+        blocked = hasBlock(path, query.port);
+        CoUninitialize();
+    }
+    query.result.store(blocked ? 1 : 0);
+}
 } // namespace
 
 // Called only on the UI thread. A matching rule can have further address/interface
@@ -89,27 +108,21 @@ bool PortHostingBlock(unsigned port)
 {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point next;
-    static std::future<bool> pending;
-    static unsigned checking = 0;
+    static Query query;
     static bool blocked = false;
-    if (pending.valid() && pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-        blocked = pending.get();
-    if (!pending.valid() && (checking != port || Clock::now() >= next))
+    const int result = query.result.load();
+    if (result >= 0)
     {
-        if (checking != port)
-            blocked = false;
-        checking = port;
-        next = Clock::now() + std::chrono::seconds(15);
-        pending = std::async(std::launch::async, [port]() {
-            wchar_t path[32768];
-            DWORD n = GetModuleFileNameW(nullptr, path, 32768);
-            if (!n || n == 32768 || FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
-                return false;
-            const bool result = hasBlock(path, port);
-            CoUninitialize();
-            return result;
-        });
+        blocked = query.port == port && result == 1;
+        if (query.port != port || Clock::now() >= next)
+        {
+            query.port = port;
+            next = Clock::now() + std::chrono::seconds(15);
+            query.result.store(-1);
+            if (!TrySubmitThreadpoolCallback(checkRules, &query, nullptr))
+                query.result.store(0);
+        }
     }
-    return checking == port && blocked;
+    return query.port == port && blocked;
 }
 #endif
