@@ -1,4 +1,4 @@
-// Windows only, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
+// Windows and macOS, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
 namespace aurora { extern AuroraConfig g_config; }
 namespace lab
 {
@@ -16,13 +16,22 @@ void start() {
     const char* history = std::getenv("STRIKERS_MATCH_HISTORY");
     if (folder() || (enabled && !std::strcmp(enabled,"0")) || (history && !std::strcmp(history,"0"))) return;
     const char* base = SDL_GetBasePath();
+    if (!base) return;
+#ifdef __APPLE__
+    const char* temp = std::getenv("TMPDIR");
+    if (!temp || !*temp) temp = "/tmp";
+    const std::string exe = std::string(base) + "MatchLab/MatchLab";
+    const int processId = getpid();
+#else
     const char* temp = std::getenv("TEMP");
     if (!base || !temp || !*temp) return;
     std::string exe = std::string(base) + "MatchLab\\MatchLab.exe";
+    const int processId = _getpid();
+#endif
     if (!SDL_GetPathInfo(exe.c_str(), nullptr)) return;
     char pid[24];
-    std::snprintf(pid,sizeof pid,"%d",_getpid());
-    const int n=std::snprintf(ipc,sizeof ipc,"%s\\strikers-lab-%s-%llu",temp,pid,
+    std::snprintf(pid,sizeof pid,"%d",processId);
+    const int n=std::snprintf(ipc,sizeof ipc,"%s/strikers-lab-%s-%llu",temp,pid,
                                (unsigned long long)SDL_GetPerformanceCounter());
     if (n<0 || n>=(int)sizeof ipc) { ipc[0]=0; return; }
     const char* user = aurora::g_config.userPath;
@@ -170,6 +179,7 @@ void draw()
 }
 } // namespace lab
 
+extern "C" const char* PortLabFolder() { return lab::folder(); }
 extern "C" const char* PortLabRoster()
 {
     // Read once at kickoff. A new login later cannot claim an earlier result.

@@ -37,6 +37,8 @@ class NetPipe
     virtual int Receive(NetAddr* from, uint8_t* data, size_t cap) = 0;           // bytes, or -1
     // The UDP pipe whose socket UdpWaitAny and UdpLocalPort use, or NULL.
     virtual NetPipe* SocketPipe() { return NULL; }
+    virtual int RelayState() const { return 0; }
+    virtual void RelayAddress(char*, size_t) const {}
 };
 
 enum

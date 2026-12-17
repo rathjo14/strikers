@@ -1,4 +1,4 @@
-"""Build and verify a self-contained Windows Match Lab helper, without any player files."""
+"""Build and verify a self-contained desktop Match Lab helper, without any player files."""
 import importlib.metadata
 import os
 from pathlib import Path
@@ -10,14 +10,15 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "dist/lab-bundle"
-HELPER = OUTPUT / "MatchLab/MatchLab.exe"
+MAC = sys.platform == "darwin"
+HELPER = OUTPUT / "MatchLab" / ("MatchLab" if MAC else "MatchLab.exe")
 
 
 def check(exe):
     with tempfile.TemporaryDirectory(prefix="strikers lab test ") as temp:
         folder = Path(temp)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "STRIKERS_"))}
-        env.update(STRIKERS_USER_DIR=temp, PATH=os.path.join(os.environ["SystemRoot"], "System32"))
+        env.update(STRIKERS_USER_DIR=temp, PATH="/usr/bin:/bin" if MAC else os.path.join(os.environ["SystemRoot"], "System32"))
         subprocess.run([exe, "--self-test"], env=env, cwd=temp, timeout=25, check=True)
         ipc = folder / "session"
         parent = subprocess.Popen([sys.executable, "-I", "-c", "input()"], stdin=subprocess.PIPE)
@@ -38,23 +39,39 @@ def check(exe):
         finally:
             if parent.poll() is None:
                 parent.communicate(b"\n", timeout=5)
-        if ipc.exists() or not (folder/"match-history/controllers.bin").is_file():
+        if ipc.exists() or (folder/"match-history/controllers.bin").is_file() == MAC:
             raise RuntimeError("Session cleanup or local storage failed")
         print("Match Lab passed offline QR, controller storage and process tests.")
 
 
 def build():
     work = ROOT / "dist/lab-work"
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed",
+    options = ["--windowed"]
+    packages = ["qrcode", "pyinstaller"]
+    license_file = Path(sys.base_prefix)/"LICENSE.txt"
+    if MAC:
+        import certifi
+        import sysconfig
+        work.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(certifi.where(), work/"roots.crt")
+        options = ["--console", "--add-data", str(work/"roots.crt")+":.", "--exclude-module", "certifi"]
+        packages.extend(["certifi", "cryptography", "cffi", "pycparser"])
+        license_file = Path(sysconfig.get_path("stdlib"))/"LICENSE.txt"
+    else:
+        packages.append("colorama")
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", *options,
                     "--name", "MatchLab", "--noupx", "--distpath", OUTPUT, "--specpath", work,
                     "--workpath", work, ROOT / "tools/match_link.py"], cwd=ROOT, check=True)
     notices = HELPER.parent / "licenses"
     notices.mkdir(exist_ok=True)
-    shutil.copyfile(Path(sys.base_prefix)/"LICENSE.txt", notices/"Python.txt")
-    for package in ("qrcode", "colorama", "pyinstaller"):
+    shutil.copyfile(license_file, notices/"Python.txt")
+    for package in packages:
         dist = importlib.metadata.distribution(package)
-        license_file = next(p for p in dist.files if p.name.lower() in ("license", "license.txt", "license.rst", "copying.txt"))
-        shutil.copyfile(dist.locate_file(license_file), notices/(package+".txt"))
+        licenses = [p for p in dist.files if p.name.lower().startswith(("license", "copying"))]
+        if not licenses:
+            raise RuntimeError("No license for " + package)
+        for i, source in enumerate(licenses):
+            shutil.copyfile(dist.locate_file(source), notices/f"{package}-{i}.txt")
     check(HELPER)
 
 

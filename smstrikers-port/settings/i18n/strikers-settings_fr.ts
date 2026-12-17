@@ -2320,9 +2320,9 @@ Le jeu utilise désormais ce dossier. L&apos;image disque peut être déplacée 
         <translation>Recherche de l&apos;adresse Internet...</translation>
     </message>
     <message>
-        <source>Share this address with players anywhere.</source>
+        <source>Router port open. Internet access is unverified until a guest joins.</source>
         <extracomment>T_PUBLIC_OPEN; printf arguments: none. Keep their order. Native game names come from the disc.</extracomment>
-        <translation>Partagez cette adresse avec des joueurs où qu'ils soient.</translation>
+        <translation>Port ouvert. La connexion Internet reste à vérifier avec un invité.</translation>
     </message>
     <message>
         <source>Players elsewhere may not be able to join. If so, use Tailscale or ZeroTier.</source>

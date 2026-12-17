@@ -57,8 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Windows helper build
-        if: runner.os == 'Windows'
+      - name: Set up desktop helper build
+        if: runner.os != 'Linux'
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
@@ -73,6 +73,25 @@ jobs:
       - name: Install toolchain (Windows)
         if: runner.os == 'Windows'
         run: choco install -y ninja llvm
+
+      - name: Prepare Mac Match Lab
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lab-freeze"
+          helper="$RUNNER_TEMP/lab-freeze/bin/python"
+          "$helper" -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 cryptography certifi
+          echo "LAB_PYTHON=$helper" >> "$GITHUB_ENV"
+          # Use an isolated keychain on this ephemeral runner for packaging tests.
+          chain="$RUNNER_TEMP/lab-test.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$chain"
+          security unlock-keychain -p "$password" "$chain"
+          security default-keychain -s "$chain"
+          security list-keychains -d user -s "$chain"
+          security set-keychain-settings -lut 7200 "$chain"
+          "$helper" -B smstrikers-port/tests/test_match_link.py
+          # The packaged binary has a different identity from the test interpreter.
+          security delete-generic-password -s "Strikers Match Lab" -a controllers-v1 "$chain"
 
       - name: Install toolchain (macOS)
         if: runner.os == 'macOS'
@@ -102,6 +121,13 @@ jobs:
           python3 tools/test_check_release.py
           python3 tools/test_genstubs.py
           python3 tools/test_extract_disc.py
+          python3 tools/test_game_relay.py
+
+      - name: Test hosting setup with simulated firewall rules
+        if: runner.os == 'Windows'
+        working-directory: smstrikers-port
+        shell: powershell
+        run: ./tools/test_hosting_setup.ps1
 
       # Qt 6.8 links AGL, which is absent from the macOS 26 SDK.
       - name: Package the standalone game on Mac
@@ -192,6 +218,11 @@ jobs:
         run: |
           binary="dist/strikers-$PLATFORM/strikers"
           lipo "$binary" -verify_arch "${PLATFORM#macos-}"
+          mkdir -p "$RUNNER_TEMP/mac lab"
+          tar -xzf "dist/strikers-$PLATFORM.tar.gz" -C "$RUNNER_TEMP/mac lab"
+          helper="$RUNNER_TEMP/mac lab/MatchLab/MatchLab"
+          lipo "$helper" -verify_arch "${PLATFORM#macos-}"
+          python3 -B tools/package_match_lab.py "$helper"
           xcrun vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
           # A correct minimum OS alone does not catch newer imports from static libraries.
           imports=$(xcrun nm -u -j "$binary")
@@ -354,5 +385,5 @@ jobs:
             Mac builds omit the settings app. Put your disc image beside the strikers executable.
             Switch rooms support Switch players only. Cross-platform desktop play is unverified.
             Online play uses V6 character stats and standard goalies.
-            Windows includes optional Match Lab sign-in. Press F8 on the main menu to link a controller.
+            Windows and Mac include optional Match Lab sign-in. Press F8 on the main menu to link a controller.
             Desktop builds notify you of newer compatible releases. Press U to view an update.

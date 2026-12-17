@@ -12,6 +12,9 @@
 #include "strikers_version.h"
 
 #include "session.h"
+#if !defined(__SWITCH__)
+#include "relay.h"
+#endif
 #if defined(STRIKERS_UPNP)
 #include "portmap.h"
 #endif
@@ -119,7 +122,13 @@ class GameEnv : public online::SessionEnv
         switch (purpose)
         {
         case online::PIPE_GAME:
-            return PortOnlineAutotestPipe(online::UdpOpen(6, port, false, false, error));
+        {
+            NetPipe* pipe = online::UdpOpen(6, port, false, false, error);
+#if !defined(__SWITCH__)
+            pipe = online::RelayPipe::Wrap(pipe, port != 0);
+#endif
+            return PortOnlineAutotestPipe(pipe);
+        }
         case online::PIPE_DISCOVERY: return online::UdpOpen(4, port, true, false, error);
         default:                     return online::UdpOpen(4, 0, false, true, error);
         }
@@ -180,8 +189,12 @@ class GameEnv : public online::SessionEnv
     void StartPortMap(uint16_t port) override
     {
         char wan[16];
-        if (port == m_mapPort && m_portMap.Poll(wan, sizeof wan) != online::PORTMAP_FAILED)
-            return;
+        if (port == m_mapPort)
+        {
+            const int prior = m_portMap.Poll(wan, sizeof wan);
+            if (prior != online::PORTMAP_FAILED && prior != online::PORTMAP_CONFLICT)
+                return;
+        }
         // miniupnpc needs Winsock, which no pipe has started yet at launch.
         if (!StartNet())
             return;
@@ -647,6 +660,31 @@ int PortOnlineJoin(const char* address, const char* nickname)
     std::lock_guard<std::mutex> g(s_lock);
     ensure_locked();
     const int r = s_session->Join(address, nickname);
+    after_command_locked();
+    return r;
+}
+
+int PortOnlinePrivateHost(void)
+{
+    std::lock_guard<std::mutex> g(s_lock);
+    ensure_locked();
+    const int r = s_session->Host(0, nullptr, true);
+    after_command_locked();
+    return r;
+}
+
+int PortOnlineApproveGuest(uint32_t room, const uint8_t* publicKey)
+{
+    std::lock_guard<std::mutex> g(s_lock);
+    ensure_locked();
+    return s_session->ApproveGuest(room, publicKey);
+}
+
+int PortOnlinePrivateJoin(const char* address, const uint8_t* secret)
+{
+    std::lock_guard<std::mutex> g(s_lock);
+    ensure_locked();
+    const int r = s_session->Join(address, nullptr, secret);
     after_command_locked();
     return r;
 }

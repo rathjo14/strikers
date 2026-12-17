@@ -2320,9 +2320,9 @@ Das Spiel verwendet jetzt diesen Ordner. Das Disc-Abbild kann verschoben oder ge
         <translation>Internetadresse wird ermittelt...</translation>
     </message>
     <message>
-        <source>Share this address with players anywhere.</source>
+        <source>Router port open. Internet access is unverified until a guest joins.</source>
         <extracomment>T_PUBLIC_OPEN; printf arguments: none. Keep their order. Native game names come from the disc.</extracomment>
-        <translation>Teile diese Adresse mit Spielern, egal wo sie sind.</translation>
+        <translation>Router-Port offen. Erst ein Beitritt bestätigt die Erreichbarkeit.</translation>
     </message>
     <message>
         <source>Players elsewhere may not be able to join. If so, use Tailscale or ZeroTier.</source>

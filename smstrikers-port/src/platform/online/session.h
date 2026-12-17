@@ -44,7 +44,8 @@ enum
     PORTMAP_PENDING,
     PORTMAP_OPEN,     // the router forwards the port
     PORTMAP_SHARED,   // the router's own outside address is private or a carrier's
-    PORTMAP_FAILED
+    PORTMAP_FAILED,
+    PORTMAP_CONFLICT
 };
 
 class SessionEnv
@@ -107,8 +108,9 @@ class Session
     const OnlineSettings& Settings() const { return m_settings; }
 
     // Non-zero when accepted.
-    int Host(uint16_t port, const char* nickname);
-    int Join(const char* address, const char* nickname);
+    int Host(uint16_t port, const char* nickname, bool privateRoom = false);
+    bool ApproveGuest(uint32_t room, const uint8_t* publicKey);
+    int Join(const char* address, const char* nickname, const uint8_t* secret = nullptr);
     int RefreshNearby();
     void Leave();
     int AddLocalPlayer(int localPort, const char* name);
@@ -419,6 +421,9 @@ class Session
 
     int m_phase;
     bool m_hosting;
+    bool m_private;
+    uint8_t m_approved[32];
+    uint64_t m_approvalUntil;
     int m_self;
     int m_roomKind;
     char m_roomAddress[ONLINE_ADDRESS_MAX];

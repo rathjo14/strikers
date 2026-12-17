@@ -122,6 +122,7 @@ cp -R assets/input-prompts "$OUT/input-prompts"
 
 if [ "$WINDOWS" = "1" ]; then
     BENCHMARK=benchmark.ps1
+    cp "tools/Hosting Setup.cmd" tools/HostingSetup.ps1 "$OUT/"
 else
     BENCHMARK=benchmark.sh
 fi
@@ -149,10 +150,10 @@ for _l in $LINKED_LICENSES; do
 done
 LICENSES="$LICENSES $LINKED_LICENSES"
 
-if [ "$WINDOWS" = "1" ]; then
+if [ "$WINDOWS" = "1" ] || [ "$(uname -s)" = Darwin ]; then
     # Keep the private Python runtime under MatchLab so it cannot shadow game DLLs.
     "${LAB_PYTHON:-python}" -B tools/package_match_lab.py
-    cp -R dist/lab-bundle/MatchLab "$OUT/MatchLab"
+    cp -RP dist/lab-bundle/MatchLab "$OUT/MatchLab"
     cp tools/MatchLab.txt "$OUT/"
 fi
 

@@ -141,7 +141,7 @@ void run(std::shared_ptr<PortMapJob> job, uint16_t portNumber)
             std::snprintf(line, sizeof line, "the router refused to forward port %s: %d %s", port,
                           r, strupnperror(r) != NULL ? strupnperror(r) : "");
             log_line(line);
-            set_state(*job, PORTMAP_FAILED, NULL);
+            set_state(*job, r == kUpnpConflictInMappingEntry ? PORTMAP_CONFLICT : PORTMAP_FAILED, NULL);
         }
     }
     else if (igd == UPNP_PRIVATEIP_IGD)

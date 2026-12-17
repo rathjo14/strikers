@@ -734,7 +734,7 @@ endif()
 # Windows: what a runnable build needs that a linkable one does not.
 if(MSVC)
     # 1. dbghelp, for src/platform/crashlog.c.
-    target_link_libraries(strikers PRIVATE dbghelp)
+    target_link_libraries(strikers PRIVATE dbghelp ole32 oleaut32)
 
     # 2. Debug info, in Release as well. /Z7 puts it in the objects and /DEBUG makes lld-link emit
     # the PDB.

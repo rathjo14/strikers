@@ -30,6 +30,26 @@ class ResponseTests(unittest.TestCase):
                     m.call("submit", game={})
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS login Keychain")
+class MacTests(unittest.TestCase):
+    def test_authenticated_storage(self):
+        from cryptography.exceptions import InvalidTag
+        payload = b"private queued game" * 10000
+        saved = m.protect(payload)
+        self.assertNotEqual(saved, m.protect(payload))
+        m.mac_key.cache_clear()
+        self.assertEqual(m.protect(saved, True), payload)
+        with self.assertRaises(InvalidTag):
+            m.protect(saved[:-1] + bytes([saved[-1] ^ 1]), True)
+
+    def test_guest_needs_no_keychain(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(m, "mac_key") as key:
+            folder = Path(temp)
+            app = m.Companion(folder, folder)
+            self.assertFalse(app.vault.exists())
+            key.assert_not_called()
+
+
 class LinkTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -46,6 +66,28 @@ class LinkTests(unittest.TestCase):
         self.api.return_value = dict(pad=pad, alias=f"Test{pad}", expires=int(time.time())+600,
                                      remember=remember)
         self.app.status(str(pad), str(pad)*64)
+
+    def test_room_commands(self):
+        self.link(1)
+        def command(line, response):
+            self.api.return_value = response
+            if line:
+                (self.ipc/"room.txt").write_text("77 "+line+"\n")
+            else:
+                self.app.room["poll"] = 0
+            self.app.rooms()
+            return (self.ipc/"invite.txt").read_text().strip()
+        public = "ab"*32
+        self.assertEqual(command("create", {"code":"ABCD23"}),"77 code ABCD23")
+        self.assertEqual(command("", {"alias":"Test2","public":public}),"77 ask "+public+" Test2")
+        self.assertEqual(command("approve 8.8.8.8:41210", {}),"77 approved")
+        self.api.assert_called_with("room", op="approve",key="1"*64,code="ABCD23",
+                                    public=public,address="8.8.8.8:41210")
+        command("close", {})
+        self.assertIsNone(self.app.room)
+        command("request ABCD23 "+public,{})
+        self.assertEqual(command("", {"address":"8.8.8.8:41210"}),"77 join 8.8.8.8:41210")
+        self.assertIsNone(self.app.room)
 
     def record(self, stamp, roster, suffix="txt"):
         text = test_match_stats.MatchLabTests().recording(stamp)

@@ -227,7 +227,7 @@ Presence with_room(Presence p)
     p.partyMax = ONLINE_MAX_SLOTS;
 
     // A host takes joins only between matches.
-    if (host && (st.phase == ONLINE_PHASE_HOSTING || st.phase == ONLINE_PHASE_ROOM) &&
+    if (host && !st.privateRoom && (st.phase == ONLINE_PHASE_HOSTING || st.phase == ONLINE_PHASE_ROOM) &&
         st.publicState == ONLINE_PUBLIC_OPEN && public_room_address(st.publicAddress))
         p.joinSecret = std::string(kSecretPrefix) + st.publicAddress;
 

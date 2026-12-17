@@ -78,6 +78,8 @@ class LaggyPipe : public online::NetPipe
     }
 
     online::NetPipe* SocketPipe() override { return m_inner->SocketPipe(); }
+    int RelayState() const override { return m_inner->RelayState(); }
+    void RelayAddress(char* out, size_t size) const override { m_inner->RelayAddress(out, size); }
 
   private:
     struct Held

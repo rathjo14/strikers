@@ -2320,9 +2320,9 @@ El juego usa ahora esta carpeta. La imagen de disco se puede mover o borrar. Pul
         <translation>Buscando la dirección de internet...</translation>
     </message>
     <message>
-        <source>Share this address with players anywhere.</source>
+        <source>Router port open. Internet access is unverified until a guest joins.</source>
         <extracomment>T_PUBLIC_OPEN; printf arguments: none. Keep their order. Native game names come from the disc.</extracomment>
-        <translation>Comparte esta dirección con jugadores de cualquier lugar.</translation>
+        <translation>Puerto abierto. La conexión a Internet se confirma cuando se une un invitado.</translation>
     </message>
     <message>
         <source>Players elsewhere may not be able to join. If so, use Tailscale or ZeroTier.</source>

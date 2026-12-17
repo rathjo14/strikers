@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -30,11 +31,23 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
+@lru_cache(maxsize=1)
+def mac_https():
+    import ssl
+    # A frozen Python cannot rely on a local Python installation's CA path.
+    context = ssl.create_default_context(cafile=str(Path(__file__).with_name("roots.crt"))
+                                         if getattr(sys, "frozen", False) else None)
+    return request.HTTPSHandler(context=context)
+
+
 def call(action, **fields):
     data = json.dumps({"data": dict(fields, action=action)}).encode()
     req = request.Request(ENDPOINT, data, {"Content-Type": "application/json"})
     try:
-        with request.build_opener(NoRedirect).open(req, timeout=7) as r:
+        handlers = [NoRedirect]
+        if sys.platform == "darwin":
+            handlers.append(mac_https())
+        with request.build_opener(*handlers).open(req, timeout=7) as r:
             return json.load(r)["result"]
     except error.HTTPError as ex:
         # A gateway error (including an HTML 403) must not discard an offline game.
@@ -53,7 +66,43 @@ class Blob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("ptr", ctypes.c_void_p)]
 
 
+@lru_cache(maxsize=1)
+def mac_key():
+    # Use the login Keychain for a small random key. Queued replays can be large.
+    sec = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+    service, account = b"Strikers Match Lab", b"controllers-v1"
+    void, number = ctypes.c_void_p, ctypes.c_uint32
+    fields = [void, number, ctypes.c_char_p, number, ctypes.c_char_p]
+    sec.SecKeychainFindGenericPassword.argtypes = fields + [ctypes.POINTER(number), ctypes.POINTER(void), void]
+    sec.SecKeychainAddGenericPassword.argtypes = fields + [number, void, void]
+    sec.SecKeychainItemFreeContent.argtypes = [void, void]
+    args = (None, len(service), service, len(account), account)
+    size, ptr = ctypes.c_uint32(), ctypes.c_void_p()
+    status = sec.SecKeychainFindGenericPassword(*args, ctypes.byref(size), ctypes.byref(ptr), None)
+    if status == -25300:  # errSecItemNotFound
+        key = secrets.token_bytes(32)
+        status = sec.SecKeychainAddGenericPassword(*args, len(key), key, None)
+        if not status:
+            return key
+    if status:
+        raise OSError(f"Match Lab Keychain access failed ({status})")
+    try:
+        if size.value != 32:
+            raise ValueError("Invalid Match Lab key")
+        return ctypes.string_at(ptr, size.value)
+    finally:
+        sec.SecKeychainItemFreeContent(None, ptr)
+
+
 def protect(data, decrypt=False):
+    if sys.platform == "darwin":
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        cipher = AESGCM(mac_key())
+        label = b"Strikers Match Lab controllers v1"
+        if decrypt:
+            return cipher.decrypt(data[:12], data[12:], label)
+        nonce = secrets.token_bytes(12)
+        return nonce + cipher.encrypt(nonce, data, label)
     # Windows DPAPI binds saved grants to this user's Windows login.
     buf = ctypes.create_string_buffer(data)
     src, dest = Blob(len(data), ctypes.addressof(buf)), Blob()
@@ -136,6 +185,7 @@ class Companion:
         self.queue = data.get("queue", {})
         self.snapshots = data.get("snapshots", {})
         self.seen = set()
+        self.room = None
         self.pending = None
         self.retry = self.poll = self.check = 0
         self.note = "Guest games stay on this PC."
@@ -147,6 +197,9 @@ class Companion:
 
     def save(self):
         data = dict(players=self.players, queue=self.queue, snapshots=self.snapshots)
+        if sys.platform == "darwin" and not any(data.values()):
+            self.vault.unlink(missing_ok=True)
+            return
         write(self.vault, protect(json.dumps(data).encode()))
 
     def publish(self, changed=False):
@@ -206,7 +259,10 @@ class Companion:
                 self.pending = dict(pad=pad, key=key, issued=issued, url=url, qr=matrix(url))
                 self.poll = time.monotonic() + 3
             if action == "browser":
-                webbrowser.open(self.pending["url"])
+                if sys.platform == "darwin":
+                    subprocess.run(["/usr/bin/open", self.pending["url"]], timeout=10)
+                else:
+                    webbrowser.open(self.pending["url"])
         self.publish()
 
     def status(self, pad, key):
@@ -261,8 +317,77 @@ class Companion:
             self.publish()
             print(self.note, flush=True)
 
+    def room_status(self, status):
+        write(self.ipc / "invite.txt", (self.room["ticket"] + " " + status + "\n").encode("ascii"))
+
+    def close_room(self):
+        room, self.room = self.room, None
+        if room and room.get("host") and room.get("code"):
+            try:
+                call("room", key=room["key"], op="close", code=room["code"])
+            except (Rejected, OSError, KeyError, ValueError):
+                pass  # Expiry is enforced independently by the directory.
+
+    def rooms(self):
+        now = time.monotonic()
+        command = self.ipc / "room.txt"
+        try:
+            parts = command.read_text("ascii").split()
+            command.unlink()
+        except (FileNotFoundError, PermissionError):
+            parts = []
+        if len(parts) >= 2:
+            ticket, op, *values = parts
+            if op in ("create", "request"):
+                self.close_room()
+                player = next(iter(self.players.values()), None)
+                self.room = dict(ticket=ticket, host=op=="create", key=player and player["key"],
+                                 poll=now+4, until=now+300)
+            if not self.room or self.room["ticket"] != ticket:
+                return
+            if op == "close":
+                self.close_room()
+                return
+        elif self.room and self.room["poll"] <= now:
+            op = "poll"
+        else:
+            return
+        r = self.room
+        if now >= r["until"] or not any(p["key"] == r["key"] for p in self.players.values()):
+            self.room_status("error Code expired or controller not linked. Sign in with F8.")
+            self.close_room()
+            return
+        r["poll"] = now+4
+        args = dict(key=r["key"], op=op)
+        if op == "request":
+            r["code"], r["public"] = values
+        if op != "create":
+            args["code"] = r["code"]
+        if "public" in r:
+            args["public"] = r["public"]
+        if op == "approve":
+            args["address"] = values[0]
+        try:
+            result = call("room", **args)
+            if op == "create":
+                r["code"] = result["code"]
+                self.room_status("code "+r["code"])
+            elif op == "approve":
+                self.room_status("approved")
+                r["poll"] = r["until"] = now+30
+            elif op == "poll" and r["host"] and result.get("public"):
+                r["public"] = result["public"]
+                self.room_status("ask "+r["public"]+" "+result["alias"])
+            elif op == "poll" and not r["host"] and result.get("address"):
+                self.room_status("join "+result["address"])
+                self.room = None
+        except (Rejected, OSError, KeyError, ValueError):
+            self.room_status("error Room unavailable. Check the code and try again.")
+            self.close_room()
+
     def tick(self):
         self.commands()
+        self.rooms()
         now = time.monotonic()
         for pad, p in list(self.players.items()):
             if p["expires"] <= time.time():
@@ -306,6 +431,7 @@ class Companion:
                 self.note = "Offline. Linked games retry automatically."
                 self.publish()
             time.sleep(.25)
+        self.close_room()
         self.scan()
         try:
             self.flush()
@@ -318,7 +444,16 @@ class Companion:
 
 
 @contextmanager
-def game_session(pid, ipc):
+def watch_game(pid):
+    if sys.platform == "darwin":
+        import select
+        with select.kqueue() as queue:
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                                 flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                 fflags=select.KQ_NOTE_EXIT)
+            queue.control([event], 0, 0)
+            yield lambda: not queue.control(None, 1, 0)
+        return
     # Wait on the exact game process. A later process reusing its ID cannot inherit this link.
     kernel = ctypes.windll.kernel32
     kernel.OpenProcess.restype = wintypes.HANDLE
@@ -326,20 +461,29 @@ def game_session(pid, ipc):
     if not handle:
         raise ctypes.WinError()
     try:
-        ipc.mkdir()
-        try:
-            yield lambda: kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) == 258
-        finally:
-            for name in ("state.txt", "state.tmp", "command.txt"):
-                (ipc / name).unlink(missing_ok=True)
-            ipc.rmdir()
+        yield lambda: kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) == 258
     finally:
         kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
+@contextmanager
+def game_session(pid, ipc):
+    with watch_game(pid) as running:
+        ipc.mkdir(mode=0o700)
+        try:
+            yield running
+        finally:
+            for name in ("state.txt", "state.tmp", "command.txt", "room.txt", "room.tmp", "invite.txt", "invite.tmp"):
+                (ipc / name).unlink(missing_ok=True)
+            ipc.rmdir()
+
+
 def main():
-    import msvcrt
+    if sys.platform == "darwin":
+        os.umask(0o077)
     if sys.argv[1:] == ["--self-test"]:
+        if sys.platform == "darwin":
+            mac_https()
         size, bits = matrix(make_url("ab" * 32, 4, 1797379912))
         return int(not (0 < size < 100 and len(bits) == size**2
                         and protect(protect(b"test"), True) == b"test"))
@@ -355,11 +499,16 @@ def main():
         return 0
     folder = args.user_dir / "match-history" if args.user_dir else history_folder()
     folder.mkdir(parents=True, exist_ok=True)
-    if not getattr(sys, "frozen", False):
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
         sys.path.append(str(Path(os.environ["LOCALAPPDATA"]) / "Strikers Match Lab/python"))
     with (folder / "link.lock").open("a+b") as lock:
         try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            if sys.platform == "darwin":
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             raise SystemExit("Match Lab is already running. Close the other linked game first.")
         if args.attach:

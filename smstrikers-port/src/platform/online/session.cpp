@@ -126,6 +126,9 @@ void Session::Reset(bool keepNearby)
 
     m_phase = ONLINE_PHASE_IDLE;
     m_hosting = false;
+    m_private = false;
+    m_approvalUntil = 0;
+    std::memset(m_approved, 0, sizeof m_approved);
     m_self = -1;
     m_roomKind = ONLINE_ROOM_NONE;
     m_roomAddress[0] = '\0';
@@ -524,7 +527,7 @@ uint8_t Session::ExpectedDelay(uint64_t now)
     return (uint8_t)d;
 }
 
-int Session::Host(uint16_t port, const char* nickname)
+int Session::Host(uint16_t port, const char* nickname, bool privateRoom)
 {
     if (m_phase != ONLINE_PHASE_IDLE && m_phase != ONLINE_PHASE_ERROR)
         return 0;
@@ -587,6 +590,7 @@ int Session::Host(uint16_t port, const char* nickname)
             return 0;
         }
 
+    m_private = privateRoom;
     RoomMachine& me = m_room[0];
     me.present = true;
     me.connected = true;
@@ -631,7 +635,20 @@ int Session::Host(uint16_t port, const char* nickname)
     return 1;
 }
 
-int Session::Join(const char* address, const char* nickname)
+bool Session::ApproveGuest(uint32_t room, const uint8_t* publicKey)
+{
+    if (!m_private || !m_hosting || room != m_roomId || MachineCount() != 1)
+        return false;
+    m_approvalUntil = 0;
+    if (publicKey)
+    {
+        std::memcpy(m_approved, publicKey, sizeof m_approved);
+        m_approvalUntil = m_env->NowUs() + 30000000;
+    }
+    return true;
+}
+
+int Session::Join(const char* address, const char* nickname, const uint8_t* secret)
 {
     if (m_phase != ONLINE_PHASE_IDLE && m_phase != ONLINE_PHASE_ERROR)
         return 0;
@@ -670,7 +687,9 @@ int Session::Join(const char* address, const char* nickname)
     m_join.port = port;
     m_join.startUs = now;
     std::snprintf(m_join.text, sizeof m_join.text, "%s", address);
-    if (!m_env->Random(m_join.key.secret, sizeof m_join.key.secret) ||
+    if (secret)
+        std::memcpy(m_join.key.secret, secret, sizeof m_join.key.secret);
+    if ((!secret && !m_env->Random(m_join.key.secret, sizeof m_join.key.secret)) ||
         !m_env->Random(m_join.nonce, sizeof m_join.nonce))
     {
         Fail(ONLINE_ERR_NETWORK,
@@ -1556,7 +1575,10 @@ void Session::HostJoin(Link& link, const MsgJoin& j)
             free = m;
             break;
         }
-    if (j.protocol != ONLINE_PROTOCOL_VERSION)
+    if (m_private && (m_env->NowUs() >= m_approvalUntil ||
+                      std::memcmp(m_approved, link.guestPublic, sizeof m_approved) != 0))
+        reason = ONLINE_ERR_ROOM_FULL;
+    else if (j.protocol != ONLINE_PROTOCOL_VERSION)
         reason = ONLINE_ERR_VERSION;
     else if (free < 0 || HumanCount() + j.humanCount > ONLINE_MAX_SLOTS)
         reason = ONLINE_ERR_ROOM_FULL;
@@ -1590,6 +1612,7 @@ void Session::HostJoin(Link& link, const MsgJoin& j)
         return;
     }
 
+    m_approvalUntil = 0;
     link.machine = free;
     RoomMachine& rm = m_room[free];
     std::memset(&rm, 0, sizeof rm);
@@ -1759,8 +1782,13 @@ void Session::FillState(uint64_t now)
     s.roomOtherAddressCount = m_roomOtherCount;
     s.roomPort = m_roomPort;
     s.publicState = m_public.state;
+    s.portConflict = m_public.active && m_public.map == PORTMAP_CONFLICT;
+    s.relayState = m_game ? m_game->RelayState() : ONLINE_RELAY_OFF;
+    if (s.relayState >= ONLINE_RELAY_READY)
+        m_game->RelayAddress(s.relayAddress, sizeof s.relayAddress);
     std::memcpy(s.publicAddress, m_public.address, sizeof s.publicAddress);
     s.roomId = m_roomId;
+    s.privateRoom = m_private;
     s.self = m_self;
     s.host = m_phase == ONLINE_PHASE_IDLE || m_phase == ONLINE_PHASE_ERROR ||
                      m_phase == ONLINE_PHASE_JOINING

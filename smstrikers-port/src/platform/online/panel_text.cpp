@@ -214,7 +214,7 @@ const Entry kEnglish[] = {
     { T_FOR_INTERNET, "", QT_TRANSLATE_NOOP("Online", "Players on the internet") },
     { T_FOR_THIS_NETWORK, "", QT_TRANSLATE_NOOP("Online", "Players on this network") },
     { T_PUBLIC_LOOKING, "", QT_TRANSLATE_NOOP("Online", "Finding internet address...") },
-    { T_PUBLIC_OPEN, "", QT_TRANSLATE_NOOP("Online", "Share this address with players anywhere.") },
+    { T_PUBLIC_OPEN, "", QT_TRANSLATE_NOOP("Online", "Router port open. Internet access is unverified until a guest joins.") },
     { T_PUBLIC_FOUND, "", QT_TRANSLATE_NOOP("Online", "Players elsewhere may not be able to join. If so, use Tailscale or ZeroTier.") },
     { T_PUBLIC_SHARED, "", QT_TRANSLATE_NOOP("Online", "This connection blocks players elsewhere. Use Tailscale or ZeroTier.") },
     { T_PUBLIC_FAILED, "", QT_TRANSLATE_NOOP("Online", "Could not find internet address. Players elsewhere can use Tailscale or ZeroTier.") },

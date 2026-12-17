@@ -285,6 +285,11 @@ void Session::OnHello(const NetAddr& from, const uint8_t* data, size_t size, uin
     if (refuse == 0 && !DecodeHello(data, size, &h))
         return;
 
+    // A private room accepts only the approved guest's ephemeral handshake key.
+    if (m_private && (refuse || now >= m_approvalUntil ||
+                      std::memcmp(m_approved, h.publicKey, sizeof m_approved) != 0))
+        return;
+
     // A repeated HELLO gets the same WELCOME.
     for (size_t i = 0; i < m_links.size(); i++)
     {
@@ -1102,9 +1107,14 @@ void Session::MapPort(uint16_t port)
 {
     char wan[16];
     // A refusal at launch may predate the network, so the next room asks again.
-    if (!m_config.findPublic ||
-        (port == m_mapPort && m_env->PollPortMap(wan, sizeof wan) != PORTMAP_FAILED))
+    if (!m_config.findPublic)
         return;
+    if (port == m_mapPort)
+    {
+        const int prior = m_env->PollPortMap(wan, sizeof wan);
+        if (prior != PORTMAP_FAILED && prior != PORTMAP_CONFLICT)
+            return;
+    }
     m_mapPort = port;
     m_env->StartPortMap(port);
 }

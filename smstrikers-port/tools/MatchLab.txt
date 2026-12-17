@@ -1,20 +1,39 @@
-STRIKERS  /  WINDOWS
+STRIKERS  /  WINDOWS AND MAC
 
-Extract the entire ZIP. Keep the MatchLab folder beside strikers.exe.
+Windows: Extract the entire ZIP. Keep the MatchLab folder beside strikers.exe.
 Supply your own game data through Settings or put your disc image beside the game.
 Start strikers.exe. You can play offline. No Python installation is required.
 
+Mac: Extract the entire archive and keep MatchLab beside strikers. Launch strikers.
+On MacBooks hold Fn with the function keys if they control media or brightness.
+Allow Match Lab to use your login Keychain to protect remembered links and queued
+results. Guests can play offline. No Python installation is required.
+
 At the main menu, press F8 for Match Lab. F7 selects a controller.
-Press F9 to scan a five-minute QR code or F10 to sign in on this PC.
+Press F9 to scan a five-minute QR code or F10 to sign in on this computer.
 Use an invited Google account and confirm the controller before kickoff.
-On a shared PC, leave Remember unchecked. Press F9 twice on a linked slot to sign out.
+On a shared computer, leave Remember unchecked. Press F9 twice on a linked slot to sign out.
+
+For a two-player private room, both players link a controller and press F5.
+Choose Create private room on the computer with an open internet port. Share the
+six-character code privately. Your friend chooses Join by code. Compare the
+verification number before approving. Codes expire after five minutes.
+If a direct invite fails, try swapping hosts. A two-player relay is available
+for paired test passes only. No public relay is bundled with this build.
+
+On Windows, open Hosting Setup.cmd beside strikers.exe to check hosting.
+Enter the UDP port shown in Invite player. Checking changes nothing.
+Only choose ALLOW on a trusted connection. Windows will ask for approval.
+Run it again and choose REMOVE before changing port, moving or deleting the game.
+The rule follows the executable path. Replacing the game at the same path
+keeps the rule. Guests joining a host normally do not need this setup.
 
 Completed games with participating linked controllers share results and replays with
 the linked players. Guests can play without signing in. Disconnected online games
 are skipped. If offline, reopen the game later to retry queued uploads.
 
-If an update appears, press U to open the release on GitHub. Download the Windows
-ZIP and extract to a new folder. Your default user folder stays in AppData.
+If an update appears, press U to open the release on GitHub. Download the matching
+archive for Windows, Intel Mac (x86_64) or Apple Silicon (arm64). Extract to a new folder.
 Both players should use matching builds. Updates never install automatically.
 
 In strikers.ini, set match_lab = 0 for local-only play, match_history = 0 to disable

@@ -513,6 +513,22 @@ void TestCouches()
 
 void TestRefusals()
 {
+    {
+        World w(6);
+        Machine* a = w.Add(0x0A000001, 0, 60, 1, TestIdentity(), "code");
+        Machine* b = w.Add(0x0A000002, 0, 60, 1, TestIdentity(), "code");
+        CHECK(a->session.Host(ONLINE_DEFAULT_PORT, "Alice", true));
+        CHECK(b->session.Join("10.0.0.1", "Bob"));
+        CHECK(w.RunUntil([&] { return b->State().phase == ONLINE_PHASE_ERROR; }, 20));
+        CHECK(a->State().machineCount == 1);
+        KeyPair key = {};
+        key.secret[0] = 91;
+        KeyPairFromSecret(&key);
+        CHECK(!a->session.ApproveGuest(0, key.publicKey));
+        CHECK(a->session.ApproveGuest(a->State().roomId, key.publicKey));
+        CHECK(b->session.Join("10.0.0.1", "Bob", key.secret));
+        CHECK(w.RunUntil([&] { return b->State().phase == ONLINE_PHASE_ROOM; }, 10));
+    }
     struct Case
     {
         const char* what;
@@ -1509,6 +1525,19 @@ void TestPublicAddress()
         net.params.duplicate = 0;
     };
 
+    // A public IP alone cannot override a conflicting router mapping.
+    {
+        SimNet net(11);
+        quiet(net);
+        StunResponder cloudflare(&net, 0x08080801, 3478);
+        cloudflare.mapped = SimAddr(0x56010203, 61000);
+        PublicHost h(&net, true);
+        h.env.portMap = PORTMAP_CONFLICT;
+        CHECK(h.session.Host(ONLINE_DEFAULT_PORT, "Alice"));
+        h.Run(net, { &cloudflare }, 1);
+        CHECK(h.session.State().portConflict);
+        CHECK(h.session.State().publicState == ONLINE_PUBLIC_FOUND);
+    }
     // STUN alone: the outside IP with the room's port, though the NAT sent it out on another.
     {
         SimNet net(11);

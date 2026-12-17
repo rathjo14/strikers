@@ -14,9 +14,9 @@ def required(platform):
     if platform == "windows-x86_64":
         return common | {"strikers.exe", "strikers-settings.exe", "SDL3.dll", "Qt6Core.dll",
                          "platforms/qwindows.dll", "MatchLab/MatchLab.exe", "MatchLab.txt",
-                         "MatchLab/_internal/python311.dll"}
+                         "Hosting Setup.cmd", "HostingSetup.ps1", "MatchLab/_internal/python311.dll"}
     if platform in ("macos-arm64", "macos-x86_64"):
-        return common | {"strikers"}
+        return common | {"strikers", "MatchLab/MatchLab", "MatchLab.txt", "MatchLab/_internal/roots.crt"}
     if platform in ("linux-arm64", "linux-x86_64"):
         return common | {"strikers", "strikers-settings"}
     raise ValueError("Unknown platform " + platform)
@@ -35,7 +35,7 @@ def inspect(platform, entries):
                    "strikers.ini", ".git", "strikers.log", "state.txt", "boot.dol"}
         if (private.intersection(parts) or parts[-1].startswith(".env") or
                 path.suffix.lower() in {".iso", ".gcm", ".gcz", ".ciso", ".rvz", ".wbfs",
-                                        ".sqlite3", ".pem", ".p12", ".key"}):
+                                        ".sqlite3", ".pem", ".p12", ".key", ".pass"}):
             raise ValueError("Private file in archive " + name)
         if size > 0:
             missing.discard(path.as_posix())

@@ -17,7 +17,7 @@ class ReleaseTests(unittest.TestCase):
         files = [(name, 1) for name in required("windows-x86_64")]
         for bad in ("game.ISO", r"folder\controllers.bin", "user/match-history/a.txt",
                     "game.RVZ", "../other", ".env.production", "user/strikers.ini",
-                    "strikers.exe", "switch/strikers/boot.dol"):
+                    "strikers.exe", "switch/strikers/boot.dol", "relay-host.pass", "relay-guest.pass"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 inspect("windows-x86_64", files+[(bad, 1)])
 

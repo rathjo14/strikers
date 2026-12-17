@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import random
 import re
+import socket
+import threading
 import subprocess
 import tempfile
 import time
@@ -39,6 +41,10 @@ def start(args, folder, index, port):
                     ONLINE_REMATCHES=int(args.case == "rematch"))
     if args.case == "pause":
         settings["ONLINE_WANDER_START"] = 1
+    if args.relay:
+        settings["RELAY_GUEST" if index else "RELAY_HOST"] = args.passes[index]
+        if index:
+            settings["ONLINE_AUTOTEST"] = "join:" + args.invite
     if args.record:
         # Isolated fake roster only. No companion, account or network upload.
         settings["LAB_DIR"] = folder.as_posix()
@@ -136,6 +142,21 @@ def run(args):
     print("Test logs:", root, flush=True)
     port = random.randrange(30000, 46000)
     jobs = {}
+    if args.relay:
+        from game_relay import Pair
+        relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        relay.bind(("127.0.0.1", 0))
+        # A bound but silent socket models a router dropping inbound packets.
+        silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        silent.bind(("127.0.0.1", 0))
+        pair = Pair(time.monotonic())
+        target = {"direct": port, "fallback": silent.getsockname()[1],
+                  "forced": relay.getsockname()[1]}[args.relay]
+        args.invite = f"127.0.0.1:{target}"
+        args.passes = pair.passes(f"127.0.0.1:{relay.getsockname()[1]}", args.invite)
+        stop = threading.Event()
+        worker = threading.Thread(target=pair.serve, args=(relay, stop), daemon=True)
+        worker.start()
     try:
         for i, name in enumerate(("host", "guest")):
             jobs[root/name] = start(args, root/name, i, port)
@@ -170,6 +191,11 @@ def run(args):
         else:
             raise RuntimeError("Test timed out. Check the logs for overtime or stalled play")
     finally:
+        if args.relay:
+            stop.set()
+            worker.join()
+            relay.close()
+            silent.close()
         for folder, proc in jobs.items():
             if proc.poll() is None:
                 send(folder, "quit")
@@ -184,6 +210,9 @@ def run(args):
         print("PASS incompatible guest rejected before kickoff")
         return
     verify([read(folder) for folder in jobs], args.case)
+    if args.relay:
+        require((pair.forwarded > 0) == (args.relay != "direct"), "Unexpected transport")
+        print("PASS", args.relay, pair.forwarded, "relayed game packets")
     if args.record:
         verify_recordings(jobs, args.case)
     if args.check_roles:
@@ -204,6 +233,7 @@ if __name__ == "__main__":
     cli.add_argument("--output", type=Path, help="Existing parent for temporary test folders")
     cli.add_argument("--case", choices=("match","rematch","pause","guest-leaves","host-leaves"), default="rematch")
     cli.add_argument("--record", action="store_true", help="Create local test recordings with a disposable roster")
+    cli.add_argument("--relay", choices=("direct", "fallback", "forced"), help="Test a paired loopback relay")
     cli.add_argument("--netsim", help="One-way delay in ms,jitter in ms,loss percent (e.g. 15,3,0.5)")
     cli.add_argument("--timeout", type=int, default=420)
     checks = cli.add_mutually_exclusive_group()

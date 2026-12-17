@@ -150,6 +150,14 @@ enum
 
 enum
 {
+    ONLINE_RELAY_OFF,
+    ONLINE_RELAY_WAITING,
+    ONLINE_RELAY_READY,
+    ONLINE_RELAY_ACTIVE
+};
+
+enum
+{
     ONLINE_PLATFORM_UNKNOWN = 0,
     ONLINE_PLATFORM_MACOS,
     ONLINE_PLATFORM_WINDOWS,
@@ -324,7 +332,11 @@ typedef struct OnlineState
     int roomOtherAddressCount;
     // A host's internet address and room port; empty until found.
     int publicState;        // ONLINE_PUBLIC_*
+    int portConflict;       // router already forwards this port elsewhere
+    int relayState;         // local transport status only, never sent over the wire
+    char relayAddress[ONLINE_ADDRESS_MAX]; // public endpoint only, no pass material
     char publicAddress[ONLINE_ADDRESS_MAX];
+    int privateRoom;        // local host admission policy, never serialized
     uint32_t roomId;        // non-zero in a room; the same on every machine in it
 
     int self;               // this machine's index, or -1
@@ -391,6 +403,9 @@ int PortOnlineHost(uint16_t port, const char* nickname);
 
 // Joins the room at "host", "host:port", "a.b.c.d:port" or "[v6]:port".
 int PortOnlineJoin(const char* address, const char* nickname);
+int PortOnlinePrivateHost(void);
+int PortOnlineApproveGuest(uint32_t room, const uint8_t* publicKey);
+int PortOnlinePrivateJoin(const char* address, const uint8_t* secret);
 
 // Starts a LAN search; results fill `nearby` over the next second.
 int PortOnlineRefreshNearby(void);

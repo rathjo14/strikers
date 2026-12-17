@@ -176,7 +176,7 @@ const Translation kTranslations[] = {
     {T_FOR_INTERNET, {"Spieler im Internet", "Joueurs sur Internet", "Jugadores en internet"}},
     {T_FOR_THIS_NETWORK, {"Spieler in diesem Netzwerk", "Joueurs sur ce réseau", "Jugadores en esta red"}},
     {T_PUBLIC_LOOKING, {"Internetadresse wird ermittelt...", "Recherche de l'adresse Internet...", "Buscando la dirección de internet..."}},
-    {T_PUBLIC_OPEN, {"Teile diese Adresse mit Spielern, egal wo sie sind.", "Partagez cette adresse avec des joueurs où qu'ils soient.", "Comparte esta dirección con jugadores de cualquier lugar."}},
+    {T_PUBLIC_OPEN, {"Router-Port offen. Erst ein Beitritt bestätigt die Erreichbarkeit.", "Port ouvert. La connexion Internet reste à vérifier avec un invité.", "Puerto abierto. La conexión a Internet se confirma cuando se une un invitado."}},
     {T_PUBLIC_FOUND, {"Spieler von außerhalb können evtl. nicht beitreten. Dann nutze Tailscale oder ZeroTier.", "Les joueurs extérieurs ne pourront peut-être pas rejoindre. Sinon, utilisez Tailscale ou ZeroTier.", "Puede que los jugadores de fuera no puedan unirse. Si es así, usa Tailscale o ZeroTier."}},
     {T_PUBLIC_SHARED, {"Diese Verbindung sperrt Spieler von außerhalb. Nutze Tailscale oder ZeroTier.", "Cette connexion bloque les joueurs extérieurs. Utilisez Tailscale ou ZeroTier.", "Esta conexión bloquea a los jugadores de fuera. Usa Tailscale o ZeroTier."}},
     {T_PUBLIC_FAILED, {"Internetadresse nicht gefunden. Spieler von außerhalb können Tailscale oder ZeroTier nutzen.", "Adresse Internet introuvable. Les joueurs extérieurs peuvent utiliser Tailscale ou ZeroTier.", "No se encontró la dirección de internet. Los jugadores de fuera pueden usar Tailscale o ZeroTier."}},

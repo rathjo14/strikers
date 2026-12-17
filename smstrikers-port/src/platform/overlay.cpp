@@ -4,6 +4,8 @@
 #include <atomic>
 #ifdef _WIN32
 #include <process.h>
+#elif defined(__APPLE__)
+#include <unistd.h>
 #endif
 #include "port/releases.h"
 #include "strikers_version.h"
@@ -627,14 +629,14 @@ int PortDebugPopCommand(PortDebugCommand* out)
 }
 
 #include "release_check.inl"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 #include "match_link.inl"
 #endif
 
 extern "C" void PortLabMenuFrame()
 {
     updates::atMenu = true;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     lab::menu = true;
 #endif
 }
@@ -646,7 +648,7 @@ static void start_desktop_services()
         std::getenv("STRIKERS_CONTROL") || std::getenv("STRIKERS_REPLAY_INPUT") ||
         std::getenv("STRIKERS_ONLINE_AUTOTEST")) return;
     updates::start();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     lab::start();
 #endif
 }
@@ -660,7 +662,7 @@ void PortOverlayHandleKey(int scancode, int down)
         return;
     if (!down)
         return;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     lab::key(scancode);
 #endif
     // A lockstep match's pace changes only inside its ticks.
@@ -1921,7 +1923,7 @@ void PortOverlayDraw(void)
     if (!started) { started = true; start_desktop_services(); }
     PortOnlinePanelDraw();
     updates::draw();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     lab::draw();
 #endif
     const bool menu = s_menuOpen;

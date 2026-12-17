@@ -12,6 +12,8 @@
 #include "panel_font.h"
 #include "panel_text.h"
 #include "pipe.h"
+#include "seal.h"
+#include "port/match_link.h"
 #include "strikers_version.h"
 
 #include <cmath>
@@ -25,6 +27,9 @@
 #include <imgui_internal.h>
 
 #include <aurora/imgui.h>
+#if defined(_WIN32)
+bool PortHostingBlock(unsigned port);
+#endif
 // Declared here: aurora's gfx.hpp needs WebGPU headers the game target does not have.
 namespace aurora
 {
@@ -665,6 +670,7 @@ enum Screen
 {
     SCR_HOME,
     SCR_JOIN,
+    SCR_CODE,
     SCR_NEARBY,
     SCR_SETTINGS,
     SCR_EDIT_NAME,
@@ -1312,6 +1318,10 @@ void wheel_input(Wheel& w, const char* charset, int maxLen)
     wheel_edit(w, charset, maxLen, moves);
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
+#include "room_codes.inl"
+#endif
+
 void draw_home(const OnlineState& st)
 {
     begin_screen("##online.home", text(T_ONLINE), st.settings.nickname);
@@ -1337,6 +1347,21 @@ void draw_home(const OnlineState& st)
         }
         remembered(item++);
     };
+#if defined(_WIN32) || defined(__APPLE__)
+    bool privateHost=false, byCode=false;
+    if (PortLabFolder()) {
+        static double nextCheck=0;
+        static bool linked=false;
+        if (ImGui::GetTime()>=nextCheck) {
+            linked=std::strcmp(PortLabRoster(),"off")!=0;
+            nextCheck=ImGui::GetTime()+0.5;
+        }
+        privateHost=row("private","Create private room",linked ? "Share a six-character code" : "Sign in with F8 first",linked);
+        remembered(item++);
+        byCode=row("code","Join by code",nullptr,linked);
+        remembered(item++);
+    }
+#endif
     entry("create", T_CREATE_ROOM, T_CREATE_ROOM_SUB, HOME_CREATE);
     entry("nearby", T_NEARBY, T_NEARBY_SUB, HOME_NEARBY);
     entry("join", T_JOIN_ADDRESS, T_JOIN_ADDRESS_SUB, HOME_JOIN);
@@ -1363,6 +1388,10 @@ void draw_home(const OnlineState& st)
     const Hint hints[] = { { PAD_BUTTON_A, T_HINT_SELECT }, { PAD_BUTTON_B, T_CLOSE } };
     end_screen(hints, 2);
 
+#if defined(_WIN32) || defined(__APPLE__)
+    if (privateHost) { codes::stop(); PortOnlinePrivateHost(); return; }
+    if (byCode) { codes::stop(); codes::input=Wheel{}; s_idleScreen=SCR_CODE; return; }
+#endif
     if (choice >= 0)
         s_homeChoice = choice;
     switch (action)
@@ -1815,12 +1844,26 @@ void take_room_focus(const char* id)
 
 void draw_room(const OnlineState& st)
 {
+#if defined(_WIN32) || defined(__APPLE__)
+    if (st.privateRoom && st.machineCount==1) {
+        codes::screen(st,true);
+        return;
+    }
+#endif
     const OnlineMachine* me = self_machine(st);
     const bool host = st.self >= 0 && st.self == st.host;
     const bool canSelect = host && st.machineCount >= 2 && PortOnlineDescCheck(&st.desc) == nullptr;
     OnlineMatchDesc d = st.desc;
     bool changed = false;
     begin_screen("##online.room", text(T_ROOM), nullptr, false, 30.0f);
+    if (st.relayState == ONLINE_RELAY_ACTIVE)
+        muted_text("Connected via relay");
+    else if (st.relayState == ONLINE_RELAY_READY && st.machineCount == 1)
+        muted_text("Relay ready for a paired guest");
+    else if (st.relayState == ONLINE_RELAY_WAITING && st.machineCount == 1)
+        muted_text("Waiting for relay. Direct invites are still available.");
+    else if (st.machineCount > 1)
+        muted_text("Direct connection");
     // One player per row, so Left and Right change sides instead of moving focus.
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     const float x0 = ImGui::GetCursorPosX();
@@ -1889,7 +1932,7 @@ void draw_room(const OnlineState& st)
     }
     else
         ImGui::TextWrapped("%s", format(text(T_CHOOSE_TEAMS_WAIT), machine_name(st, st.host)));
-    if (row("invite", text(T_INVITE)))
+    if (!st.privateRoom && row("invite", text(T_INVITE)))
         s_roomScreen = SCR_ADDRESS;
     if (!canSelect)
         ImGui::SetItemDefaultFocus();
@@ -2116,6 +2159,21 @@ void draw_address(const OnlineState& st)
     const float rows =
         pub == ONLINE_PUBLIC_NONE ? (showNetworks ? 30.0f : 23.0f) : (showNetworks ? 37.0f : 30.0f);
     begin_screen("##online.address", text(T_INVITE), nullptr, pub == ONLINE_PUBLIC_LOOKING, rows);
+    if (host && st.relayState >= ONLINE_RELAY_READY)
+    {
+        section("For a guest with a matching relay pass");
+        ImGui::TextUnformatted(st.relayAddress);
+    }
+    if (st.portConflict)
+        ImGui::TextWrapped("Router port %u is taken. Leave the room, change the port in Online settings and host again.", (unsigned)st.roomPort);
+    else if (host && pub == ONLINE_PUBLIC_NONE && st.relayState < ONLINE_RELAY_READY)
+        muted_text("Local invite only. Enable internet hosting for other networks.");
+#if defined(_WIN32)
+    if (host && PortHostingBlock(st.roomPort))
+        ImGui::TextWrapped("Windows Firewall has a matching block. Run Hosting Setup for UDP %u.", (unsigned)st.roomPort);
+    else if (host && pub != ONLINE_PUBLIC_NONE)
+        ImGui::TextWrapped("If guests time out, run Hosting Setup from the game folder for UDP %u.", (unsigned)st.roomPort);
+#endif
     const char* lan = room_where(st);
     if (pub == ONLINE_PUBLIC_NONE)
     {
@@ -2717,7 +2775,15 @@ void follow_session(const OnlineState& st)
     {
         s_leaveAsked = false;
         if (s_lastPhase == ONLINE_PHASE_JOINING && phase == ONLINE_PHASE_ROOM)
+        {
+#if defined(_WIN32) || defined(__APPLE__)
+            if (!codes::joining)
+#endif
             remember(st.roomAddress[0] != '\0' ? st.roomAddress : s_address.text);
+        }
+#if defined(_WIN32) || defined(__APPLE__)
+        if (phase!=ONLINE_PHASE_JOINING) codes::joining=false;
+#endif
         const bool wasRoom =
             s_lastPhase == ONLINE_PHASE_HOSTING || s_lastPhase == ONLINE_PHASE_ROOM;
         switch (phase)
@@ -2776,6 +2842,9 @@ void draw_panel(const OnlineState& st)
     {
     case SCR_HOME:       draw_home(st); break;
     case SCR_JOIN:       draw_join(st); break;
+#if defined(_WIN32) || defined(__APPLE__)
+    case SCR_CODE:       codes::screen(st,false); break;
+#endif
     case SCR_NEARBY:     draw_nearby(st); break;
     case SCR_SETTINGS:   draw_settings(st); break;
     case SCR_EDIT_NAME:
@@ -2897,6 +2966,10 @@ extern "C" void PortOnlinePanelDraw(void)
 
     const OnlineState st = *PortOnlineGetState();
     follow_session(st);
+#if defined(_WIN32) || defined(__APPLE__)
+    if (codes::ticket && s_idleScreen!=SCR_CODE && (!st.privateRoom || st.machineCount>1))
+        codes::stop();
+#endif
     // In a match Start opens the panel, and play goes on behind it, unless the room allows pauses.
     if (s_startPressed && st.phase == ONLINE_PHASE_MATCH && !st.desc.pauseAllowed)
     {
