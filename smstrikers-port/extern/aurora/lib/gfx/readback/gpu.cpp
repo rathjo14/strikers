@@ -89,6 +89,17 @@ void initialize() {
     Log.info("Asynchronous readback is unavailable with MSAA");
     return;
   }
+#if defined(__APPLE__) && defined(__x86_64__)
+  // Big Sur's Intel HD 5000 Metal compiler fails on Readback EFB Gather.
+  // Strikers doesn't request Aurora readback streams. Use the same unsupported
+  // state as MSAA without allocating multisampled targets on older Macs.
+  if (__builtin_available(macOS 12.0, *)) {
+    // Keep the normal pipeline on Monterey and later.
+  } else {
+    Log.info("Skipping asynchronous readback on Intel macOS before 12");
+    return;
+  }
+#endif
   initialize_efb_gather();
   initialize_copy_pack();
   set_supported(true);
