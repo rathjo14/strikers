@@ -1,6 +1,6 @@
 """Sync completed linked local and online matches and their participant-only recordings."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import ctypes
 from ctypes import wintypes
 from functools import lru_cache
@@ -447,7 +447,7 @@ class Companion:
 def watch_game(pid):
     if sys.platform == "darwin":
         import select
-        with select.kqueue() as queue:
+        with closing(select.kqueue()) as queue:
             event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                                  fflags=select.KQ_NOTE_EXIT)
