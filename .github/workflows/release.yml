@@ -34,7 +34,7 @@ jobs:
           PLATFORM: ${{ inputs.platform || 'all' }}
           TARGETS: |
             [
-              {"name": "macos-arm64", "runner": "macos-26", "archive": "tar.gz"},
+              {"name": "macos-arm64", "runner": "macos-15", "archive": "tar.gz"},
               {"name": "macos-x86_64", "runner": "macos-26-intel", "archive": "tar.gz"},
               {"name": "linux-x86_64", "runner": "ubuntu-24.04", "archive": "tar.gz"},
               {"name": "linux-arm64", "runner": "ubuntu-24.04-arm", "archive": "tar.gz"},
@@ -57,8 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up desktop helper build
-        if: runner.os != 'Linux'
+      - name: Set up Windows helper build
+        if: runner.os == 'Windows'
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
@@ -73,25 +73,6 @@ jobs:
       - name: Install toolchain (Windows)
         if: runner.os == 'Windows'
         run: choco install -y ninja llvm
-
-      - name: Prepare Mac Match Lab
-        if: runner.os == 'macOS'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/lab-freeze"
-          helper="$RUNNER_TEMP/lab-freeze/bin/python"
-          "$helper" -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 cryptography certifi
-          echo "LAB_PYTHON=$helper" >> "$GITHUB_ENV"
-          # Use an isolated keychain on this ephemeral runner for packaging tests.
-          chain="$RUNNER_TEMP/lab-test.keychain-db"
-          password=$(openssl rand -hex 32)
-          security create-keychain -p "$password" "$chain"
-          security unlock-keychain -p "$password" "$chain"
-          security default-keychain -s "$chain"
-          security list-keychains -d user -s "$chain"
-          security set-keychain-settings -lut 7200 "$chain"
-          "$helper" -B smstrikers-port/tests/test_match_link.py
-          # The packaged binary has a different identity from the test interpreter.
-          security delete-generic-password -s "Strikers Match Lab" -a controllers-v1 "$chain"
 
       - name: Install toolchain (macOS)
         if: runner.os == 'macOS'
@@ -189,6 +170,31 @@ jobs:
       - name: Return the tree to the runner user (Linux)
         if: runner.os == 'Linux'
         run: docker exec build chown -R "$(id -u):$(id -g)" .
+
+      - name: Set up Mac helper build
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Prepare Mac Match Lab
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lab-freeze"
+          helper="$RUNNER_TEMP/lab-freeze/bin/python"
+          "$helper" -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 cryptography certifi
+          echo "LAB_PYTHON=$helper" >> "$GITHUB_ENV"
+          # Use an isolated keychain on this ephemeral runner for packaging tests.
+          chain="$RUNNER_TEMP/lab-test.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$chain"
+          security unlock-keychain -p "$password" "$chain"
+          security default-keychain -s "$chain"
+          security list-keychains -d user -s "$chain"
+          security set-keychain-settings -lut 7200 "$chain"
+          "$helper" -B smstrikers-port/tests/test_match_link.py
+          # The packaged binary has a different identity from the test interpreter.
+          security delete-generic-password -s "Strikers Match Lab" -a controllers-v1 "$chain"
 
       - name: Package
         working-directory: smstrikers-port
