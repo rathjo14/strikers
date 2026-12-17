@@ -18,7 +18,8 @@ def required(platform):
     if platform in ("macos-arm64", "macos-x86_64"):
         return common | {"strikers", "MatchLab/MatchLab", "MatchLab.txt", "MatchLab/_internal/roots.crt"}
     if platform in ("linux-arm64", "linux-x86_64"):
-        return common | {"strikers", "strikers-settings"}
+        return common | {"strikers", "strikers-settings", "MatchLab/MatchLab", "MatchLab/match_link.py",
+                         "MatchLab/match_history.py", "MatchLab/match_stats.py", "MatchLab.txt"}
     raise ValueError("Unknown platform " + platform)
 
 

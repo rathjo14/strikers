@@ -2,9 +2,10 @@
 // and why game state is pushed here rather than pulled.
 
 #include <atomic>
+#include <ctime>
 #ifdef _WIN32
 #include <process.h>
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
 #include <unistd.h>
 #endif
 #include "port/releases.h"
@@ -629,14 +630,14 @@ int PortDebugPopCommand(PortDebugCommand* out)
 }
 
 #include "release_check.inl"
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
 #include "match_link.inl"
 #endif
 
 extern "C" void PortLabMenuFrame()
 {
     updates::atMenu = true;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     lab::menu = true;
 #endif
 }
@@ -648,7 +649,7 @@ static void start_desktop_services()
         std::getenv("STRIKERS_CONTROL") || std::getenv("STRIKERS_REPLAY_INPUT") ||
         std::getenv("STRIKERS_ONLINE_AUTOTEST")) return;
     updates::start();
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     lab::start();
 #endif
 }
@@ -662,7 +663,7 @@ void PortOverlayHandleKey(int scancode, int down)
         return;
     if (!down)
         return;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     lab::key(scancode);
 #endif
     // A lockstep match's pace changes only inside its ticks.
@@ -1923,7 +1924,7 @@ void PortOverlayDraw(void)
     if (!started) { started = true; start_desktop_services(); }
     PortOnlinePanelDraw();
     updates::draw();
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     lab::draw();
 #endif
     const bool menu = s_menuOpen;

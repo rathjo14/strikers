@@ -5,7 +5,8 @@ static online::KeyPair guest;
 static uint32_t ticket;
 static double nextRead, deadline;
 static char response[180], code[7];
-static bool joining, approving;
+static bool joining, approving, automatic;
+static char target[25], friendName[17];
 
 static bool send(const char* op, const char* args = "")
 {
@@ -25,7 +26,8 @@ static void stop()
 {
     if (ticket) send("close");
     ticket = 0;
-    approving=false;
+    approving=automatic=false;
+    target[0]=friendName[0]=0;
     response[0] = code[0] = 0;
     online::Wipe(&guest,sizeof guest);
 }
@@ -50,7 +52,7 @@ static void begin(bool host)
         for (int i=0;i<32;i++)
             std::snprintf(args+7+i*2,3,"%02x",guest.publicKey[i]);
     }
-    if (!send(host ? "create" : "request", args))
+    if (!send(host ? (target[0] ? "invite" : "create") : "request", host ? target : args))
         SDL_strlcpy(response,"error Match Lab is busy. Please try again.",sizeof response);
 }
 
@@ -77,7 +79,7 @@ static void poll()
 
 static void screen(const OnlineState& st, bool host)
 {
-    begin_screen("##roomcode",host ? "Private room" : "Join by code",nullptr,false,22.f);
+    begin_screen("##roomcode",target[0] ? "Match invitation" : host ? "Private room" : "Join by code",friendName,false,22.f);
     bool cancel = back_pressed();
     const char* route = st.publicState==ONLINE_PUBLIC_OPEN ? st.publicAddress :
         st.relayState>=ONLINE_RELAY_READY ? st.relayAddress : nullptr;
@@ -106,16 +108,25 @@ static void screen(const OnlineState& st, bool host)
             else SDL_strlcpy(response,"error Use six letters or digits, excluding I, O, 0 and 1.",sizeof response);
         }
     } else if (!host) {
-        ImGui::Text("Waiting for approval   %02X%02X%02X",guest.publicKey[0],guest.publicKey[1],guest.publicKey[2]);
-        muted_text("Read this verification number to your friend.");
+        if (automatic) muted_text("Invitation accepted. Connecting to your friend...");
+        else {
+            ImGui::Text("Waiting for approval   %02X%02X%02X",guest.publicKey[0],guest.publicKey[1],guest.publicKey[2]);
+            muted_text("Read this verification number to your friend.");
+        }
         if (!cancel && !std::strncmp(response,"join ",5)) {
             joining = PortOnlinePrivateJoin(response+5,guest.secret)!=0;
             stop();
             s_idleScreen = SCR_HOME;
         }
     } else if (!ticket) {
-        ImGui::TextWrapped("%s",st.publicState==ONLINE_PUBLIC_LOOKING ? "Checking your router..." :
-            "No open internet port. Ask your friend to host or try a local room.");
+        if (st.publicState==ONLINE_PUBLIC_LOOKING)
+            muted_text("Checking your router...");
+        else
+            ImGui::TextWrapped("Unable to open UDP port %u. Check Online Settings or ask your friend to host.",(unsigned)st.roomPort);
+#if defined(_WIN32)
+        if (PortHostingBlock(st.roomPort))
+            ImGui::TextWrapped("Windows Firewall may be blocking this port. Check Hosting Setup.");
+#endif
     } else {
         if (code[0]) ImGui::Text("Room code     %s",code);
         if (!std::strncmp(response,"ask ",4) && std::strlen(response)>69) {
@@ -127,8 +138,8 @@ static void screen(const OnlineState& st, bool host)
                 key[i]=(uint8_t)byte;
             }
             ImGui::Text("Request from %s",response+69);
-            if (ok) ImGui::Text("Confirm together   %02X%02X%02X",key[0],key[1],key[2]);
-            if (ok && row("allow","Approve player") && !cancel) {
+            if (ok && !target[0]) ImGui::Text("Confirm together   %02X%02X%02X",key[0],key[1],key[2]);
+            if (ok && (target[0] || row("allow","Approve player")) && !cancel) {
                 if (route && PortOnlineApproveGuest(st.roomId,key) && send("approve",route)) {
                     approving=true;
                     deadline=ImGui::GetTime()+30;
@@ -139,7 +150,10 @@ static void screen(const OnlineState& st, bool host)
                 }
             }
         } else {
-            muted_text(!code[0] ? "Creating code..." :
+            if (target[0]) {
+                ImGui::TextWrapped("%s", approving ? "Accepted. Connecting..." :
+                    !std::strncmp(response,"sent ",5) ? "Invitation sent. Waiting for a reply..." : "Sending invitation...");
+            } else muted_text(!code[0] ? "Creating code..." :
                 !std::strcmp(response,"approved") ? "Approved. Connecting..." : "Share privately. Valid for five minutes.");
         }
     }

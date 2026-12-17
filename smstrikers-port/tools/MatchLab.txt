@@ -1,4 +1,4 @@
-STRIKERS  /  WINDOWS AND MAC
+STRIKERS  /  DESKTOP
 
 Windows: Extract the entire ZIP. Keep the MatchLab folder beside strikers.exe.
 Supply your own game data through Settings or put your disc image beside the game.
@@ -9,28 +9,36 @@ On MacBooks hold Fn with the function keys if they control media or brightness.
 Allow Match Lab to use your login Keychain to protect remembered links and queued
 results. Guests can play offline. No Python installation is required.
 
+Linux: Use a system Python 3.10 or newer with a browser. Links and pending
+uploads last for this session only. QR pairing also needs the qrcode package.
+
 At the main menu, press F8 for Match Lab. F7 selects a controller.
 Press F9 to scan a five-minute QR code or F10 to sign in on this computer.
 Use an invited Google account and confirm the controller before kickoff.
 On a shared computer, leave Remember unchecked. Press F9 twice on a linked slot to sign out.
 
-For a two-player private room, both players link a controller and press F5.
-Choose Create private room on the computer with an open internet port. Share the
+Press F5 for Online Play. Both players must sign in. Online Play shows your
+alias and availability to approved Match Lab players. Your lowest-numbered
+linked controller represents you. Select an available player to invite them.
+They can accept or decline. An accepted invite connects automatically.
+Direct connections share network addresses between devices.
+
+For a code instead, choose Create room on a reachable host. Share the
 six-character code privately. Your friend chooses Join by code. Compare the
 verification number before approving. Codes expire after five minutes.
 If a direct invite fails, try swapping hosts. A two-player relay is available
 for paired test passes only. No public relay is bundled with this build.
 
 On Windows, open Hosting Setup.cmd beside strikers.exe to check hosting.
-Enter the UDP port shown in Invite player. Checking changes nothing.
+Enter the UDP port in Online Settings. Checking changes nothing.
 Only choose ALLOW on a trusted connection. Windows will ask for approval.
 Run it again and choose REMOVE before changing port, moving or deleting the game.
 The rule follows the executable path. Replacing the game at the same path
 keeps the rule. Guests joining a host normally do not need this setup.
 
 Completed games with participating linked controllers share results and replays with
-the linked players. Guests can play without signing in. Disconnected online games
-are skipped. If offline, reopen the game later to retry queued uploads.
+the linked players. Guests can play offline without signing in. Disconnected online games
+are skipped. On Windows and Mac reopen the game later to retry queued uploads.
 
 If an update appears, press U to open the release on GitHub. Download the matching
 archive for Windows, Intel Mac (x86_64) or Apple Silicon (arm64). Extract to a new folder.

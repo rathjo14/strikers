@@ -13,7 +13,8 @@ struct PADStatus;
 
 // This fork requires V6 roles. Alpha 1 and upstream lack the role agreement.
 // Bump the revision when stat tables, multipliers or role rules change.
-#define ONLINE_PROTOCOL_VERSION 106
+// Protocol 107 requires the signed-in Online Play flow on both machines.
+#define ONLINE_PROTOCOL_VERSION 107
 #define ONLINE_ROLE_REVISION 6u
 
 #define ONLINE_MAX_MACHINES 4

@@ -179,16 +179,22 @@ class Companion:
     def __init__(self, folder, ipc):
         self.folder, self.ipc = folder, ipc
         self.vault = folder / "controllers.bin"
-        data = json.loads(protect(self.vault.read_bytes(), True)) if self.vault.exists() else {}
+        # Linux packaging uses a session-only helper. Never persist grants unencrypted.
+        self.session_only = sys.platform.startswith("linux")
+        data = json.loads(protect(self.vault.read_bytes(), True)) if not self.session_only and self.vault.exists() else {}
         self.players = {i: p for i, p in data.get("players", {}).items()
                         if p["remember"] and p["expires"] > time.time()}
         self.queue = data.get("queue", {})
         self.snapshots = data.get("snapshots", {})
         self.seen = set()
         self.room = None
+        self.online_key = None
+        self.presence_state = None
+        self.presence_due = 0
+        self.presence_roster = None
         self.pending = None
         self.retry = self.poll = self.check = 0
-        self.note = "Guest games stay on this PC."
+        self.note = "Offline guest games stay on this device."
         self.roster = "off"
         # Recover completed files if the previous game or launcher was interrupted.
         self.scan()
@@ -196,6 +202,8 @@ class Companion:
         self.publish(True)
 
     def save(self):
+        if self.session_only:
+            return
         data = dict(players=self.players, queue=self.queue, snapshots=self.snapshots)
         if sys.platform == "darwin" and not any(data.values()):
             self.vault.unlink(missing_ok=True)
@@ -328,6 +336,51 @@ class Companion:
             except (Rejected, OSError, KeyError, ValueError):
                 pass  # Expiry is enforced independently by the directory.
 
+    def presence(self):
+        # Only advertise while the game actively renews its Online Play session.
+        try:
+            path = self.ipc / "activity.txt"
+            state = path.read_text("ascii").strip() if abs(time.time()-path.stat().st_mtime) < 12 else ""
+        except OSError:
+            state = ""
+        player = self.players[min(self.players)] if self.players else None
+        key = player["key"] if player and state in ("ready", "lobby", "playing") else None
+        output = self.ipc / "directory.txt"
+        if self.online_key != key:
+            old, self.online_key = self.online_key, key
+            self.presence_due = 0
+            output.unlink(missing_ok=True)
+            if old:
+                try:
+                    call("room", key=old, op="leave")
+                except (Rejected, OSError, ValueError, KeyError):
+                    pass  # The presence lease expires on its own.
+        if not key:
+            return
+        now = time.monotonic()
+        if self.presence_state == state and self.presence_roster == self.roster and now < self.presence_due:
+            return
+        self.presence_roster = self.roster
+        self.presence_state = state
+        self.presence_due = now + (15 if state != "ready" else 8)
+        try:
+            result = call("room", key=key, op="presence", state=state)
+            lines = [f"{self.roster} {int(time.time())} {result['alias']}"]
+            invite = result.get("invite")
+            if invite:
+                lines.append(f"invite {invite['code']} {invite['alias']}")
+            for row in sorted(result["players"], key=lambda p: p["alias"].lower()):
+                lines.append(f"{row['state']} {row['id']} {row['alias']}")
+            write(output, ("\n".join(lines)+"\n").encode("ascii"))
+        except Rejected as error:
+            output.unlink(missing_ok=True)
+            if error.args == ("PERMISSION_DENIED",):
+                self.players = {i:p for i,p in self.players.items() if p["key"] != key}
+                self.note = "Access expired. Link a controller again."
+                self.publish(True)
+        except (OSError, KeyError, ValueError):
+            pass  # The game rejects stale directory files.
+
     def rooms(self):
         now = time.monotonic()
         command = self.ipc / "room.txt"
@@ -338,10 +391,20 @@ class Companion:
             parts = []
         if len(parts) >= 2:
             ticket, op, *values = parts
-            if op in ("create", "request"):
+            if op == "decline" and len(values) == 1:
+                if self.online_key:
+                    self.presence_due = 0
+                    try:
+                        call("room", key=self.online_key, op="decline", code=values[0])
+                    except (OSError, Rejected):
+                        pass
+                return
+            if op in ("invite", "request", "approve") and len(values) != (2 if op == "request" else 1):
+                return
+            if op in ("create", "request", "invite"):
                 self.close_room()
-                player = next(iter(self.players.values()), None)
-                self.room = dict(ticket=ticket, host=op=="create", key=player and player["key"],
+                player = self.players[min(self.players)] if self.players else None
+                self.room = dict(ticket=ticket, host=op in ("create", "invite"), key=player and player["key"],
                                  poll=now+4, until=now+300)
             if not self.room or self.room["ticket"] != ticket:
                 return
@@ -361,7 +424,9 @@ class Companion:
         args = dict(key=r["key"], op=op)
         if op == "request":
             r["code"], r["public"] = values
-        if op != "create":
+        if op == "invite":
+            args["target"] = values[0]
+        if op not in ("create", "invite"):
             args["code"] = r["code"]
         if "public" in r:
             args["public"] = r["public"]
@@ -369,9 +434,9 @@ class Companion:
             args["address"] = values[0]
         try:
             result = call("room", **args)
-            if op == "create":
+            if op in ("create", "invite"):
                 r["code"] = result["code"]
-                self.room_status("code "+r["code"])
+                self.room_status(("sent " if op == "invite" else "code ")+r["code"])
             elif op == "approve":
                 self.room_status("approved")
                 r["poll"] = r["until"] = now+30
@@ -382,12 +447,13 @@ class Companion:
                 self.room_status("join "+result["address"])
                 self.room = None
         except (Rejected, OSError, KeyError, ValueError):
-            self.room_status("error Room unavailable. Check the code and try again.")
+            self.room_status("error Invite declined or no longer available." if r.get("host") else "error Room unavailable. Check the code and try again.")
             self.close_room()
 
     def tick(self):
         self.commands()
         self.rooms()
+        self.presence()
         now = time.monotonic()
         for pad, p in list(self.players.items()):
             if p["expires"] <= time.time():
@@ -428,10 +494,12 @@ class Companion:
             try:
                 self.tick()
             except (OSError, ValueError, KeyError):
-                self.note = "Offline. Linked games retry automatically."
+                self.note = "Offline. Keep the game open to retry." if self.session_only else "Offline. Linked games retry automatically."
                 self.publish()
             time.sleep(.25)
         self.close_room()
+        (self.ipc / "activity.txt").unlink(missing_ok=True)
+        self.presence()
         self.scan()
         try:
             self.flush()
@@ -445,6 +513,10 @@ class Companion:
 
 @contextmanager
 def watch_game(pid):
+    if sys.platform.startswith("linux"):
+        # SDL launches the helper as a direct child. Reparenting ends the session.
+        yield lambda: os.getppid() == pid
+        return
     if sys.platform == "darwin":
         import select
         with closing(select.kqueue()) as queue:
@@ -473,13 +545,14 @@ def game_session(pid, ipc):
         try:
             yield running
         finally:
-            for name in ("state.txt", "state.tmp", "command.txt", "room.txt", "room.tmp", "invite.txt", "invite.tmp"):
+            for name in ("state.txt", "state.tmp", "command.txt", "room.txt", "room.tmp", "invite.txt", "invite.tmp",
+                         "directory.txt", "directory.tmp", "activity.txt", "activity.tmp"):
                 (ipc / name).unlink(missing_ok=True)
             ipc.rmdir()
 
 
 def main():
-    if sys.platform == "darwin":
+    if sys.platform != "win32":
         os.umask(0o077)
     if sys.argv[1:] == ["--self-test"]:
         if sys.platform == "darwin":
@@ -503,7 +576,7 @@ def main():
         sys.path.append(str(Path(os.environ["LOCALAPPDATA"]) / "Strikers Match Lab/python"))
     with (folder / "link.lock").open("a+b") as lock:
         try:
-            if sys.platform == "darwin":
+            if sys.platform != "win32":
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             else:

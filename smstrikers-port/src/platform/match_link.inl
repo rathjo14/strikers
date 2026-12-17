@@ -1,4 +1,4 @@
-// Windows and macOS, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
+// Desktop, included by overlay.cpp. Disk IPC keeps HTTP and Python off the frame loop.
 namespace aurora { extern AuroraConfig g_config; }
 namespace lab
 {
@@ -17,7 +17,7 @@ void start() {
     if (folder() || (enabled && !std::strcmp(enabled,"0")) || (history && !std::strcmp(history,"0"))) return;
     const char* base = SDL_GetBasePath();
     if (!base) return;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
     const char* temp = std::getenv("TMPDIR");
     if (!temp || !*temp) temp = "/tmp";
     const std::string exe = std::string(base) + "MatchLab/MatchLab";
@@ -102,6 +102,7 @@ void draw()
         ipc[0]=0;
         unavailable=true;
     }
+    if (PortOnlinePanelOpen()) { open = confirm = menu = active = false; return; }
     if (menu && unavailable) {
         ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x-16,12),ImGuiCond_Always,ImVec2(1,0));
         ImGui::Begin("##LabOffline",nullptr,ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
@@ -178,6 +179,22 @@ void draw()
     ImGui::PopStyleColor();
 }
 } // namespace lab
+
+extern "C" bool PortLabOnline()
+{
+    const char* roster = PortLabRoster();
+    if (!std::strcmp(roster,"off")) return false;
+    char path[1300], id[40];
+    std::snprintf(path,sizeof path,"%s/directory.txt",lab::folder());
+    FILE* f=std::fopen(path,"rb");
+    if (!f) return false;
+    long long issued;
+    const auto now=std::time(nullptr);
+    const bool ok=std::fscanf(f,"%39s %lld",id,&issued)==2 && !std::strcmp(id,roster)
+                  && issued<=now && now-issued<30;
+    std::fclose(f);
+    return ok;
+}
 
 extern "C" const char* PortLabFolder() { return lab::folder(); }
 extern "C" const char* PortLabRoster()

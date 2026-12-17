@@ -17,6 +17,7 @@
 #include "strikers_version.h"
 
 #include <cmath>
+#include <ctime>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -694,7 +695,7 @@ const char* s_roomFocus;
 bool s_couldSelect;
 bool s_leaveAsked;
 bool s_focusRequest;
-int s_homeChoice;
+
 int s_lastPhase = ONLINE_PHASE_IDLE;
 int s_lastOpponentsLeft;
 uint32_t s_lastNotice;
@@ -1318,101 +1319,23 @@ void wheel_input(Wheel& w, const char* charset, int maxLen)
     wheel_edit(w, charset, maxLen, moves);
 }
 
-#if defined(_WIN32) || defined(__APPLE__)
 #include "room_codes.inl"
-#endif
 
-void draw_home(const OnlineState& st)
+#include "club.inl"
+
+void draw_home(const OnlineState&)
 {
-    begin_screen("##online.home", text(T_ONLINE), st.settings.nickname);
-    enum
-    {
-        HOME_CREATE,
-        HOME_NEARBY,
-        HOME_JOIN,
-        HOME_SETTINGS
-    };
-    int choice = -1;
-    int action = -1;
-    int item = 0;
-    auto remembered = [&](int index) {
-        if (index == s_homeChoice)
-            ImGui::SetItemDefaultFocus();
-    };
-    auto entry = [&](const char* id, Text label, Text sub, int what) {
-        if (row(id, text(label), text(sub), true, nullptr, what == HOME_CREATE))
-        {
-            choice = item;
-            action = what;
-        }
-        remembered(item++);
-    };
-#if defined(_WIN32) || defined(__APPLE__)
-    bool privateHost=false, byCode=false;
-    if (PortLabFolder()) {
-        static double nextCheck=0;
-        static bool linked=false;
-        if (ImGui::GetTime()>=nextCheck) {
-            linked=std::strcmp(PortLabRoster(),"off")!=0;
-            nextCheck=ImGui::GetTime()+0.5;
-        }
-        privateHost=row("private","Create private room",linked ? "Share a six-character code" : "Sign in with F8 first",linked);
-        remembered(item++);
-        byCode=row("code","Join by code",nullptr,linked);
-        remembered(item++);
-    }
+    club::refresh();
+    begin_screen("##online.home","Online Play",club::confirmed ? "FRIENDS" : "ACCOUNT",false,27.f);
+#if defined(__SWITCH__)
+    ImGui::TextWrapped("Online Play requires Match Lab. Switch sign-in is not available yet.");
+#else
+    if (club::confirmed) club::home();
+    else club::login();
 #endif
-    entry("create", T_CREATE_ROOM, T_CREATE_ROOM_SUB, HOME_CREATE);
-    entry("nearby", T_NEARBY, T_NEARBY_SUB, HOME_NEARBY);
-    entry("join", T_JOIN_ADDRESS, T_JOIN_ADDRESS_SUB, HOME_JOIN);
-    entry("settings", T_SETTINGS, T_SETTINGS_SUB, HOME_SETTINGS);
-
-    if (s_recentCount > 0)
-    {
-        section(text(T_RECENT));
-        for (int i = 0; i < s_recentCount; i++)
-        {
-            ImGui::PushID(i);
-            if (row("recent", masked(s_recent[i])))
-            {
-                s_homeChoice = item;
-                start_join(s_recent[i]);
-            }
-            remembered(item++);
-            ImGui::PopID();
-        }
-    }
-
-    ImGui::Dummy(ImVec2(0.0f, px() * 0.3f));
-
-    const Hint hints[] = { { PAD_BUTTON_A, T_HINT_SELECT }, { PAD_BUTTON_B, T_CLOSE } };
-    end_screen(hints, 2);
-
-#if defined(_WIN32) || defined(__APPLE__)
-    if (privateHost) { codes::stop(); PortOnlinePrivateHost(); return; }
-    if (byCode) { codes::stop(); codes::input=Wheel{}; s_idleScreen=SCR_CODE; return; }
-#endif
-    if (choice >= 0)
-        s_homeChoice = choice;
-    switch (action)
-    {
-    case HOME_CREATE: PortOnlineHost(0, nullptr); break;
-    case HOME_NEARBY:
-        s_idleScreen = SCR_NEARBY;
-        s_nearbyAskedAt = -100.0;
-        break;
-    case HOME_JOIN:
-        s_idleScreen = SCR_JOIN;
-        wheel_set(s_address,
-                  s_address.text[0] == '\0' && s_recentCount > 0 ? s_recent[0] : s_address.text,
-                  kAddressLen);
-        s_focusText = !s_lastInputPad;
-        break;
-    case HOME_SETTINGS: s_idleScreen = SCR_SETTINGS; break;
-    default:            break;
-    }
-    if (back_pressed())
-        set_open(false);
+    const Hint hints[]={{PAD_BUTTON_A,T_HINT_SELECT},{PAD_BUTTON_B,T_CLOSE}};
+    end_screen(hints,2);
+    if (back_pressed()) set_open(false);
 }
 
 // By address, typed or on a wheel the pad edits.
@@ -1689,7 +1612,7 @@ void draw_edit(const OnlineState& st, Screen field)
 
 void draw_connecting(const OnlineState& st)
 {
-    const char* where = masked(st.roomAddress[0] != '\0' ? st.roomAddress : s_address.text);
+    const char* where = codes::joining ? "Private room" : masked(st.roomAddress[0] != '\0' ? st.roomAddress : s_address.text);
     begin_screen("##online.connecting", text(T_JOINING), where, true);
     const char* stage = nullptr;
     switch (st.joinStage)
@@ -1844,7 +1767,7 @@ void take_room_focus(const char* id)
 
 void draw_room(const OnlineState& st)
 {
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     if (st.privateRoom && st.machineCount==1) {
         codes::screen(st,true);
         return;
@@ -2776,12 +2699,12 @@ void follow_session(const OnlineState& st)
         s_leaveAsked = false;
         if (s_lastPhase == ONLINE_PHASE_JOINING && phase == ONLINE_PHASE_ROOM)
         {
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
             if (!codes::joining)
 #endif
             remember(st.roomAddress[0] != '\0' ? st.roomAddress : s_address.text);
         }
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
         if (phase!=ONLINE_PHASE_JOINING) codes::joining=false;
 #endif
         const bool wasRoom =
@@ -2820,7 +2743,7 @@ void draw_panel(const OnlineState& st)
 {
     s_padOwned = false;
     s_textActive = false;
-    s_showAddresses = st.settings.streamerMode == 0;
+    s_showAddresses = false;
 
     // In a room the first player's pad drives the panel, or any other pad while that one is absent.
     s_navPorts = 0xF;
@@ -2835,14 +2758,14 @@ void draw_panel(const OnlineState& st)
                     s_navPorts = 0xFu & ~local_ports(st);
             }
 
-    s_peekAddresses = pad_held(kPeek) || (s_focused && ImGui::IsKeyDown(ImGuiKey_F6));
+    s_peekAddresses = false;
 
     local_players(st);
     switch (screen_for(st))
     {
     case SCR_HOME:       draw_home(st); break;
     case SCR_JOIN:       draw_join(st); break;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     case SCR_CODE:       codes::screen(st,false); break;
 #endif
     case SCR_NEARBY:     draw_nearby(st); break;
@@ -2899,7 +2822,7 @@ void init_once()
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
 #endif
 
-    load_recent();
+
 }
 
 }   // namespace
@@ -2946,6 +2869,7 @@ extern "C" void PortOnlinePanelDraw(void)
     init_once();
     if (PortOnlinePanelIdle())
     {
+        club::activity(0);
         s_startPressed = false;
         if (PortOnlineGameAtMainMenu())
         {
@@ -2966,7 +2890,9 @@ extern "C" void PortOnlinePanelDraw(void)
 
     const OnlineState st = *PortOnlineGetState();
     follow_session(st);
-#if defined(_WIN32) || defined(__APPLE__)
+    club::activity(st.phase==ONLINE_PHASE_MATCH ? 3 :
+        st.phase!=ONLINE_PHASE_IDLE && st.phase!=ONLINE_PHASE_ERROR ? 2 : s_open ? 1 : 0);
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
     if (codes::ticket && s_idleScreen!=SCR_CODE && (!st.privateRoom || st.machineCount>1))
         codes::stop();
 #endif

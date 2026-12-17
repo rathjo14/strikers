@@ -237,7 +237,7 @@ PortSocket open_socket(int family, uint16_t port, bool shareable, bool broadcast
         sockaddr_in* s4 = (sockaddr_in*)&ss;
         s4->sin_family = AF_INET;
         s4->sin_port = htons(port);
-        s4->sin_addr.s_addr = htonl(INADDR_ANY);
+        s4->sin_addr.s_addr = htonl(std::getenv("STRIKERS_ONLINE_AUTOTEST") ? INADDR_LOOPBACK : INADDR_ANY);
         len = sizeof *s4;
     }
     if (bind(s, (const sockaddr*)&ss, len) != 0)
@@ -385,6 +385,7 @@ void NetShutdown(void)
 NetPipe* UdpOpen(int family, uint16_t port, bool shareable, bool broadcast, int* error)
 {
     int err = PIPE_ERR_NETWORK;
+    if (std::getenv("STRIKERS_ONLINE_AUTOTEST")) family = 4;
 #if defined(__SWITCH__)
     family = 4;
 #endif

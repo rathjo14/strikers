@@ -71,6 +71,42 @@ class LinkTests(unittest.TestCase):
                                      remember=remember)
         self.app.status(str(pad), str(pad)*64)
 
+    def test_presence_only_during_online_play(self):
+        self.link(1)
+        self.api.reset_mock()
+        self.app.presence()
+        self.api.assert_not_called()
+        activity = self.ipc / "activity.txt"
+        activity.write_text("ready")
+        self.api.return_value = dict(alias="Test1", players=[
+            dict(id="a"*24, alias="Some Friend", state="playing")],
+            invite=dict(alias="Host",code="ABC234"))
+        self.app.presence()
+        directory = self.ipc / "directory.txt"
+        snapshot = directory.read_text()
+        self.assertIn("invite ABC234 Host",snapshot)
+        self.assertIn("playing "+"a"*24+" Some Friend",snapshot)
+        self.assertNotIn("1"*64,snapshot)
+        self.app.presence()
+        self.api.assert_called_once_with("room",key="1"*64,op="presence",state="ready")
+        activity.write_text("off")
+        self.app.presence()
+        self.api.assert_called_with("room",key="1"*64,op="leave")
+        self.assertFalse(directory.exists())
+
+    def test_revoked_and_targeted_invites(self):
+        self.link(1)
+        (self.ipc/"activity.txt").write_text("ready")
+        self.api.return_value = dict(code="ABCD23")
+        (self.ipc/"room.txt").write_text("10 invite "+"f"*24)
+        self.app.rooms()
+        self.api.assert_called_with("room", op="invite", key="1"*64, target="f"*24)
+        self.assertEqual((self.ipc/"invite.txt").read_text().strip(),"10 sent ABCD23")
+        self.api.side_effect=m.Rejected("PERMISSION_DENIED")
+        self.app.presence()
+        self.assertEqual(self.app.roster,"off")
+        self.assertFalse((self.ipc/"directory.txt").exists())
+
     def test_room_commands(self):
         self.link(1)
         def command(line, response):
