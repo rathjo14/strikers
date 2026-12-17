@@ -595,7 +595,9 @@ if(APPLE)
     # file for why the prebuilt Dawn needs it. Like MusyX it stays out of port_flags: the
     # prelude's `typedef int BOOL` (GameCube ABI) collides with the ObjC headers' BOOL.
     enable_language(OBJC)
-    add_library(strikers_mtl_stub OBJECT src/platform/macos/mtl_stub.m)
+    add_library(strikers_mtl_stub OBJECT
+        src/platform/macos/mtl_stub.m
+        src/platform/macos/iokit_compat.c)
     target_sources(strikers PRIVATE $<TARGET_OBJECTS:strikers_mtl_stub>)
 endif()
 

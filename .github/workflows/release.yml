@@ -193,6 +193,12 @@ jobs:
           binary="dist/strikers-$PLATFORM/strikers"
           lipo "$binary" -verify_arch "${PLATFORM#macos-}"
           xcrun vtool -show-build "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A correct minimum OS alone does not catch newer imports from static libraries.
+          imports=$(xcrun nm -u -j "$binary")
+          if grep -Fxq '_kIOMainPortDefault' <<< "$imports"; then
+            echo "::error::This binary requires a macOS 12 IOKit symbol on Big Sur"
+            exit 1
+          fi
 
       - name: AppImage (Linux)
         id: appimage
