@@ -1,4 +1,5 @@
 """Offline checks for linked local matches. No calls to Firebase."""
+from contextlib import ExitStack
 import io
 from pathlib import Path
 import sys
@@ -57,13 +58,15 @@ class LinkTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.ipc = self.root / "ipc"
         self.ipc.mkdir()
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
         if sys.platform == "darwin":
-            self.enterContext(mock.patch.object(m, "mac_key", return_value=bytes(range(32))))
+            contexts.enter_context(mock.patch.object(m, "mac_key", return_value=bytes(range(32))))
         elif sys.platform != "win32":
             import base64
-            self.enterContext(mock.patch.object(m, "protect",
+            contexts.enter_context(mock.patch.object(m, "protect",
                 lambda b, decrypt=False: base64.b64decode(b) if decrypt else base64.b64encode(b)))
-        self.api = self.enterContext(mock.patch.object(m, "call"))
+        self.api = contexts.enter_context(mock.patch.object(m, "call"))
         self.app = m.Companion(self.root, self.ipc)
 
     def link(self, pad, remember=True):
@@ -159,6 +162,15 @@ class LinkTests(unittest.TestCase):
         self.api.side_effect = OSError("offline")
         with self.assertRaises(OSError):
             self.app.flush()
+        if self.app.session_only:
+            self.assertFalse(self.app.vault.exists())
+            self.assertFalse(m.Companion(self.root, self.ipc).players)
+            self.assertIn(path.stem, self.app.queue)
+            self.api.side_effect = None
+            self.api.return_value = {"saved": True}
+            self.app.flush()
+            self.assertFalse(self.app.queue)
+            return
         self.assertNotIn(b"1"*64, self.app.vault.read_bytes())
         self.assertNotIn("1"*64, (self.ipc / "state.txt").read_text())
         restarted = m.Companion(self.root, self.ipc)
