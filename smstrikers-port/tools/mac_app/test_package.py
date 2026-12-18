@@ -1,9 +1,9 @@
 """Test the distributed ZIP, then exercise its normal startup with a disposable client."""
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 # No disc or network. Read the initial roster immediately, just as the game can,
 # then ask for a QR code through the same request file Online Play uses.
@@ -27,6 +27,33 @@ exit 1
 """
 
 
+def test_real_game(binary, root, env):
+    # No game data belongs in CI. The real executable must reach its own DVD
+    # check through the signed app and report the missing data, not a loader
+    # error. Wait for the launcher to finish cleanup before closing its alert.
+    log = root / "startup.log"
+    empty = Path(env["STRIKERS_DATA"])
+    empty.mkdir()
+    with log.open("wb") as output:
+        process = subprocess.Popen([binary], cwd=root, stderr=output,
+                                   env=dict(env, STRIKERS_NO_MESSAGEBOX="1", TMPDIR=str(root)))
+        try:
+            for _ in range(200):
+                if (b"Super Mario Strikers: game data not found" in log.read_bytes()
+                        and (root / "match-history/link.lock").exists()
+                        and not list(root.glob("strikers-lab-*"))):
+                    print("Signed app launched the actual Intel game through its disc check.")
+                    return
+                if process.poll() is not None:
+                    break
+                time.sleep(.1)
+            raise RuntimeError("Real game failed to reach the disc check: " + log.read_text()[-1500:])
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=5)
+
+
 def test(archive):
     with tempfile.TemporaryDirectory(prefix="Strikers (3) ") as tmp:
         root = Path(tmp)
@@ -42,6 +69,7 @@ def test(archive):
         env = dict(PATH="/usr/bin:/bin", HOME=str(Path.home()), STRIKERS_USER_DIR=tmp,
                    STRIKERS_DATA=str(root / "test data"), PYTHONHOME="/missing", PYTHONPATH="/missing")
         subprocess.run([binary, "--self-test"], cwd=root, env=env, timeout=45, check=True)
+        test_real_game(binary, root, env)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         # Replace only the extracted test copy after the signed app passed above.
         game.unlink()

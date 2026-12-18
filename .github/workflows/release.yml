@@ -13,7 +13,7 @@ on:
         options: [all, macos-arm64, macos-x86_64, macos-intel-app, linux-x86_64, linux-arm64, windows-x86_64, switch]
         default: all
       intel_run:
-        description: 'For macos-intel-app only, reuse the Intel game from this successful release run'
+        description: 'For macos-intel-app, package a previous Intel game run or retest an app-only run'
         type: string
       dry_run:
         description: 'Build and upload artifacts, but do not create a release'
@@ -43,6 +43,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Verify source run and Intel archive
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.intel_run }}
@@ -54,9 +55,17 @@ jobs:
             .head_repository.id == .repository.id and .head_branch == $ref and
             .path == ".github/workflows/release.yml" and .conclusion == "success" and
             .event == "workflow_dispatch"'
-          info=$(gh api "$api/artifacts" --jq '.artifacts[] | select(.name=="strikers-macos-x86_64.tar.gz" and .expired==false)')
+          info=$(gh api "$api/artifacts" --jq '[.artifacts[] | select(.expired==false and
+            (.name=="strikers-macos-x86_64.tar.gz" or .name=="Strikers-Intel-Mac.zip"))] | sort_by(.name) | last')
           id=$(jq -er '.id' <<< "$info")
           hash=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$info")
+          if [[ $(jq -r '.name' <<< "$info") == Strikers-Intel-Mac.zip ]]; then
+            mkdir -p dist
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > dist/Strikers-Intel-Mac.zip
+            printf '%s  dist/Strikers-Intel-Mac.zip\n' "$hash" | shasum -a 256 -c -
+            echo "retest=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > intel.tar.gz
           printf '%s  intel.tar.gz\n' "$hash" | shasum -a 256 -c -
           python3 -B tools/check_release.py macos-x86_64 intel.tar.gz
@@ -64,6 +73,7 @@ jobs:
           tar -xzf intel.tar.gz -C intel strikers input-prompts licenses
           shasum -a 256 intel/strikers
       - name: Build Finder app with in-process Match Lab
+        if: steps.source.outputs.retest != 'true'
         run: python3 -B tools/mac_app/package.py intel dist/Strikers-Intel-Mac.zip
       - name: Verify installed app, private controller storage, edited replay and sign-in
         run: |
@@ -76,6 +86,7 @@ jobs:
           security list-keychains -d user -s "$chain"
           python3 -B tools/mac_app/test_package.py dist/Strikers-Intel-Mac.zip
       - uses: actions/upload-artifact@v7
+        if: steps.source.outputs.retest != 'true'
         with:
           path: smstrikers-port/dist/Strikers-Intel-Mac.zip
           archive: false
@@ -295,6 +306,23 @@ jobs:
             echo "::error::This binary requires a macOS 12 IOKit symbol on Big Sur"
             exit 1
           fi
+
+      - name: Build and verify the Intel Mac Finder app
+        if: matrix.name == 'macos-x86_64'
+        working-directory: smstrikers-port
+        run: |
+          # The legacy helper was tested under a different code signature.
+          security delete-generic-password -s "Strikers Match Lab" -a controllers-v1 "$RUNNER_TEMP/lab-test.keychain-db"
+          python3 -B tools/mac_app/package.py dist/strikers-macos-x86_64 dist/Strikers-Intel-Mac.zip
+          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Intel-Mac.zip
+          python3 -B tools/mac_app/test_package.py dist/Strikers-Intel-Mac.zip
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'macos-x86_64'
+        with:
+          path: smstrikers-port/dist/Strikers-Intel-Mac.zip
+          archive: false
+          if-no-files-found: error
 
       - name: AppImage (Linux)
         id: appimage
