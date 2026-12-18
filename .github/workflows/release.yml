@@ -78,13 +78,22 @@ jobs:
           tar -xzf intel.tar.gz -C intel MatchLab/_internal/roots.crt MatchLab/_internal/imageio_ffmpeg/binaries MatchLab/licenses
           python3 -B tools/mac_app/compat_package.py intel dist/Strikers-Big-Sur.zip
           python3 -B tools/check_release.py macos-big-sur dist/Strikers-Big-Sur.zip
-      - uses: actions/setup-python@v6
+      - name: Exercise the double-click command with Python 3.7.4
         if: inputs.platform == 'macos-big-sur'
-        with:
-          python-version: '3.7.17'
-      - name: Exercise the double-click command with Python 3.7
-        if: inputs.platform == 'macos-big-sur'
-        run: python3 -B tools/mac_app/compat_package.py --test dist/Strikers-Big-Sur.zip
+        run: |
+          set -euo pipefail
+          # Only for this disposable test host. The Python.org build carries
+          # its own SSL library. No interpreter or installer goes in the ZIP.
+          curl -fsSL https://www.python.org/ftp/python/3.7.4/python-3.7.4-macosx10.9.pkg -o python374.pkg
+          echo '9c7771bc539c619e47aed34074d07d67abb80013610754a561bbc40d70eefe5b  python374.pkg' | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/legacy"
+          tar -xOf python374.pkg Python_Framework.pkg/Payload | tar -xf - -C "$RUNNER_TEMP/legacy"
+          framework="/Library/Frameworks/Python.framework/Versions/3.7"
+          test ! -e "$framework"
+          sudo ln -s "$RUNNER_TEMP/legacy/Versions/3.7" "$framework"
+          export PATH="$framework/bin:$PATH"
+          python3 -I -S -c 'import sys, ssl; assert sys.version_info[:3] == (3,7,4); print(ssl.OPENSSL_VERSION)'
+          python3 -B tools/mac_app/compat_package.py --test dist/Strikers-Big-Sur.zip
       - uses: actions/upload-artifact@v7
         if: inputs.platform == 'macos-big-sur'
         with:
