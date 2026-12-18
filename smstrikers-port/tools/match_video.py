@@ -204,8 +204,8 @@ class Recorder:
         with self.lock:
             self.buffers.clear()
         try:
-            (self.ipc/"film.bin").unlink(missing_ok=True)
-        except PermissionError:
+            (self.ipc/"film.bin").unlink()
+        except (FileNotFoundError, PermissionError):
             pass
 
     def capture(self):

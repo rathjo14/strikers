@@ -10,10 +10,10 @@ on:
       platform:
         description: 'Build one platform, or all; only all can create a release'
         type: choice
-        options: [all, macos-arm64, macos-x86_64, macos-intel-app, linux-x86_64, linux-arm64, windows-x86_64, switch]
+        options: [all, macos-arm64, macos-x86_64, macos-intel-app, macos-big-sur, linux-x86_64, linux-arm64, windows-x86_64, switch]
         default: all
       intel_run:
-        description: 'For macos-intel-app, package a previous Intel game run or retest an app-only run'
+        description: 'For macos-intel-app or macos-big-sur, select a previous Intel game run'
         type: string
       dry_run:
         description: 'Build and upload artifacts, but do not create a release'
@@ -28,7 +28,7 @@ jobs:
   # Repackage an already tested game so the new app can play the exact same
   # Windows build. Only consume our own successful builds from the same branch.
   intel-app:
-    if: inputs.platform == 'macos-intel-app'
+    if: inputs.platform == 'macos-intel-app' || inputs.platform == 'macos-big-sur'
     runs-on: macos-26-intel
     timeout-minutes: 12
     permissions:
@@ -72,10 +72,30 @@ jobs:
           mkdir intel
           tar -xzf intel.tar.gz -C intel strikers input-prompts licenses
           shasum -a 256 intel/strikers
+      - name: Prepare the Big Sur compatibility ZIP
+        if: inputs.platform == 'macos-big-sur'
+        run: |
+          tar -xzf intel.tar.gz -C intel MatchLab/_internal/roots.crt MatchLab/_internal/imageio_ffmpeg/binaries MatchLab/licenses
+          python3 -B tools/mac_app/compat_package.py intel dist/Strikers-Big-Sur.zip
+          python3 -B tools/check_release.py macos-big-sur dist/Strikers-Big-Sur.zip
+      - uses: actions/setup-python@v6
+        if: inputs.platform == 'macos-big-sur'
+        with:
+          python-version: '3.7.17'
+      - name: Exercise the double-click command with Python 3.7
+        if: inputs.platform == 'macos-big-sur'
+        run: python3 -B tools/mac_app/compat_package.py --test dist/Strikers-Big-Sur.zip
+      - uses: actions/upload-artifact@v7
+        if: inputs.platform == 'macos-big-sur'
+        with:
+          path: smstrikers-port/dist/Strikers-Big-Sur.zip
+          archive: false
+          if-no-files-found: error
       - name: Build Finder app with in-process Match Lab
-        if: steps.source.outputs.retest != 'true'
+        if: inputs.platform == 'macos-intel-app' && steps.source.outputs.retest != 'true'
         run: python3 -B tools/mac_app/package.py intel dist/Strikers-Launcher-Intel.zip
       - name: Verify installed app, private controller storage, edited replay and sign-in
+        if: inputs.platform == 'macos-intel-app'
         run: |
           python3 -B tools/check_release.py macos-intel-app dist/Strikers-Launcher-Intel.zip
           chain="$RUNNER_TEMP/lab-test.keychain-db"
@@ -86,7 +106,7 @@ jobs:
           security list-keychains -d user -s "$chain"
           python3 -B tools/mac_app/test_package.py dist/Strikers-Launcher-Intel.zip
       - uses: actions/upload-artifact@v7
-        if: steps.source.outputs.retest != 'true'
+        if: inputs.platform == 'macos-intel-app' && steps.source.outputs.retest != 'true'
         with:
           path: smstrikers-port/dist/Strikers-Launcher-Intel.zip
           archive: false
@@ -94,7 +114,7 @@ jobs:
 
   # A job-level if is evaluated before the matrix exists, so the platform is picked here.
   targets:
-    if: inputs.platform != 'switch' && inputs.platform != 'macos-intel-app'
+    if: inputs.platform != 'switch' && inputs.platform != 'macos-intel-app' && inputs.platform != 'macos-big-sur'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}

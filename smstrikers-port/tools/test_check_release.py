@@ -5,7 +5,7 @@ from check_release import inspect, required
 class ReleaseTests(unittest.TestCase):
     def test_layouts(self):
         for platform in ("windows-x86_64", "macos-arm64", "macos-x86_64", "macos-intel-app", "linux-arm64",
-                         "linux-x86_64", "switch"):
+                         "linux-x86_64", "macos-big-sur", "switch"):
             with self.subTest(platform=platform):
                 files = {name: 1 for name in required(platform)}
                 inspect(platform, files.items())

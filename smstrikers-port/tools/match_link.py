@@ -126,6 +126,14 @@ def protect(data, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(dest.ptr))
 
 
+def remove_if_present(path):
+    # The compatibility launcher also supports Python 3.7 on Intel Macs.
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def write(path, contents):
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(contents)
@@ -185,7 +193,7 @@ class ClipOutbox:
             except (ValueError, TypeError, KeyError):
                 self.warning = "Could not recover a clip. Match results are safe."
                 try:
-                    path.unlink(missing_ok=True)
+                    remove_if_present(path)
                 except OSError:
                     pass
 
@@ -204,7 +212,7 @@ class ClipOutbox:
         payload = self.entries.pop(token).payload
         if isinstance(payload, Path):
             try:
-                payload.unlink(missing_ok=True)
+                remove_if_present(payload)
             except OSError:
                 self.warning = "Could not clear a local clip. Restart to retry."
 
@@ -372,12 +380,12 @@ def badge_receipt(game, response):
 
 
 class Companion:
-    def __init__(self, folder, ipc):
+    def __init__(self, folder, ipc, *, session_only=False):
         self.folder, self.ipc = folder, ipc
         self.recorder = None
         self.vault = folder / "controllers.bin"
-        # Linux packaging uses a session-only helper. Never persist grants unencrypted.
-        self.session_only = sys.platform.startswith("linux")
+        # Portable installs without encrypted storage keep grants in memory only.
+        self.session_only = session_only or sys.platform.startswith("linux")
         data = json.loads(protect(self.vault.read_bytes(), True)) if not self.session_only and self.vault.exists() else {}
         self.players = {i: p for i, p in data.get("players", {}).items()
                         if p["remember"] and p["expires"] > time.time()}
@@ -404,7 +412,7 @@ class Companion:
             return
         data = dict(players=self.players, queue=self.queue, snapshots=self.snapshots)
         if sys.platform == "darwin" and not any(data.values()):
-            self.vault.unlink(missing_ok=True)
+            remove_if_present(self.vault)
             return
         write(self.vault, protect(json.dumps(data).encode()))
 
@@ -576,7 +584,7 @@ class Companion:
                             self.recorder.pending.put((mid,ref,[(key,response["job"])],None))
         except (Rejected, ValueError, OSError, KeyError, IndexError, TypeError):
             pass
-        path.unlink(missing_ok=True)
+        remove_if_present(path)
         write(self.ipc / "favorite-result.txt", f"{ticket} {status}\n".encode("ascii"))
 
     def room_status(self, status):
@@ -603,7 +611,7 @@ class Companion:
         if self.online_key != key:
             old, self.online_key = self.online_key, key
             self.presence_due = 0
-            output.unlink(missing_ok=True)
+            remove_if_present(output)
             if old:
                 try:
                     call("room", key=old, op="leave")
@@ -627,7 +635,7 @@ class Companion:
                 lines.append(f"{row['state']} {row['id']} {row['alias']}")
             write(output, ("\n".join(lines)+"\n").encode("ascii"))
         except Rejected as error:
-            output.unlink(missing_ok=True)
+            remove_if_present(output)
             if error.args == ("PERMISSION_DENIED",):
                 self.players = {i:p for i,p in self.players.items() if p["key"] != key}
                 self.note = "Access expired. Link a controller again."
@@ -776,7 +784,7 @@ class Companion:
                 self.publish()
             time.sleep(.25)
         self.close_room()
-        (self.ipc / "activity.txt").unlink(missing_ok=True)
+        remove_if_present(self.ipc / "activity.txt")
         self.presence()
         self.scan()
         try:
@@ -824,11 +832,11 @@ def game_session(pid, ipc):
             yield running
         finally:
             for receipt in ipc.glob("awards-*.txt"):
-                receipt.unlink(missing_ok=True)
+                remove_if_present(receipt)
             for name in ("state.txt", "state.tmp", "command.txt", "room.txt", "room.tmp", "invite.txt", "invite.tmp",
                          "directory.txt", "directory.tmp", "activity.txt", "activity.tmp",
                          "favorite.txt", "favorite.tmp", "favorite-result.txt", "favorite-result.tmp"):
-                (ipc / name).unlink(missing_ok=True)
+                remove_if_present(ipc / name)
             ipc.rmdir()
 
 
