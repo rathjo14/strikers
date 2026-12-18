@@ -3,8 +3,10 @@ import argparse
 from contextlib import closing, contextmanager
 import ctypes
 from ctypes import wintypes
+from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib import request, error
 import webbrowser
@@ -50,13 +53,18 @@ def call(action, **fields):
         if sys.platform == "darwin":
             handlers.append(mac_https())
         with request.build_opener(*handlers).open(req, timeout=45 if action=="film" else 7) as r:
-            return json.load(r)["result"]
+            reply = json.load(r)
+            if not isinstance(reply, dict) or not isinstance(reply.get("result"), dict):
+                raise OSError("Missing Match Lab response")
+            return reply["result"]
+    except (http.client.HTTPException, ValueError) as ex:
+        raise OSError("Incomplete Match Lab response") from ex
     except error.HTTPError as ex:
         # A gateway error (including an HTML 403) must not discard an offline game.
         with ex:
             try:
                 status = json.load(ex)["error"]["status"]
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError, http.client.HTTPException):
                 status = None
         if ex.code in (400, 401, 403, 409) and status in (
                 "INVALID_ARGUMENT", "UNAUTHENTICATED", "PERMISSION_DENIED", "ALREADY_EXISTS"):
@@ -129,6 +137,171 @@ def write(path, contents):
             if attempt == 5:
                 raise
             time.sleep(.015)
+
+
+@dataclass
+class PendingClip:
+    owner: str
+    payload: object  # encrypted Path for remembered controllers, otherwise in-memory movie
+    expires: int
+    due: float = 0
+    attempts: int = 0
+
+
+class ClipOutbox:
+    """Only finished, server-selected edits. Never store the capture buffer or a grant."""
+    MAX_CLIPS = 24
+    LIFETIME = 24 * 3600
+
+    def __init__(self, folder, players, session_only):
+        self.folder = folder / "pending-clips"
+        self.session_only = session_only
+        self.paused = os.getenv("STRIKERS_MATCH_VIDEO") == "0"
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.entries = {}
+        self.warning = ""
+        self.update(players)
+        if session_only or not self.folder.is_dir():
+            return
+        for path in self.folder.glob("*.tmp"):
+            if re.fullmatch("[a-f0-9]{64}", path.stem):
+                try:
+                    path.unlink()
+                except OSError:
+                    self.warning = "Could not clean up an incomplete clip."
+        for path in sorted(self.folder.glob("*.bin")):
+            if not re.fullmatch("[a-f0-9]{64}", path.stem):
+                continue
+            try:
+                owner, _, expires = self.read(path)
+                if (owner not in self.players or not self.players[owner]["remember"]
+                        or expires <= time.time() or len(self.entries) >= self.MAX_CLIPS):
+                    path.unlink()
+                    continue
+                self.entries[path.stem] = PendingClip(owner, path, expires)
+            except OSError:
+                self.warning = "Clip storage unavailable. Restart to retry."
+            except (ValueError, TypeError, KeyError):
+                self.warning = "Could not recover a clip. Match results are safe."
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def owner(key):
+        return hashlib.sha256(key.encode("ascii")).hexdigest()
+
+    def update(self, players):
+        with self.lock:
+            self.players = {self.owner(p["key"]):p for p in players.values()}
+            for token, entry in list(self.entries.items()):
+                if entry.owner not in self.players or entry.expires <= time.time():
+                    self.remove(token)
+
+    def remove(self, token):
+        payload = self.entries.pop(token).payload
+        if isinstance(payload, Path):
+            try:
+                payload.unlink(missing_ok=True)
+            except OSError:
+                self.warning = "Could not clear a local clip. Restart to retry."
+
+    def read(self, path):
+        if path.stat().st_size > 9_000_000:
+            raise ValueError("Oversized clip")
+        try:
+            owner, movie, expires = json.loads(protect(path.read_bytes(), True))
+        except OSError:
+            raise
+        except Exception as error:
+            raise ValueError("Unreadable clip") from error
+        if not (isinstance(movie, dict) and set(movie)=={"id","clip","video","markers","partial"}
+                and isinstance(expires, int) and isinstance(owner, str)
+                and self.token(owner, movie)==path.stem):
+            raise ValueError("Invalid clip")
+        return owner, movie, expires
+
+    @staticmethod
+    def token(owner, movie):
+        return hashlib.sha256(f'{owner}/{movie["id"]}/{movie["clip"]}'.encode()).hexdigest()
+
+    def enqueue(self, action, *, key, **movie):
+        # Called by the editor thread. A slow network must never hold up the next edit.
+        owner = self.owner(key)
+        token = self.token(owner, movie)
+        with self.lock:
+            player = self.players.get(owner)
+            if self.paused or action != "film" or not player or token in self.entries:
+                return
+            if len(self.entries) >= self.MAX_CLIPS:
+                self.warning = "Clip queue full. Match results are safe."
+                return
+            durable = player["remember"] and not self.session_only
+            expires = int(min(time.time()+self.LIFETIME, player["expires"]))
+        payload = movie
+        if durable:
+            try:
+                sealed = protect(json.dumps([owner,movie,expires]).encode())
+                self.folder.mkdir(mode=0o700, exist_ok=True)
+                payload = self.folder / (token+".bin")
+                write(payload, sealed)
+            except Exception:
+                # No plaintext fallback on disk. Still try this session.
+                payload = movie
+                self.warning = "Clip storage unavailable. Keep the game open."
+        with self.lock:
+            self.entries[token] = PendingClip(owner, payload, expires)
+            if owner not in self.players:
+                self.remove(token)
+
+    def deliver(self):
+        with self.lock:
+            for token, entry in self.entries.items():
+                if entry.expires <= time.time() or (not self.paused and entry.due <= time.monotonic()):
+                    break
+            else:
+                return False
+            if entry.expires <= time.time():
+                self.remove(token)
+                return True
+        try:
+            payload = entry.payload
+            movie = self.read(payload)[1] if isinstance(payload, Path) else payload
+            with self.lock:
+                if self.entries.get(token) is not entry:
+                    return True
+                key = self.players[entry.owner]["key"]
+            if not call("film", key=key, **movie).get("complete"):
+                raise OSError("Missing upload confirmation")
+        except Rejected:
+            self.warning = "Clip declined. Match results are safe."
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            with self.lock:
+                if self.entries.get(token) is entry:
+                    entry.due = time.monotonic()+min(300, 5 * 2**min(entry.attempts,6))
+                    entry.attempts += 1
+            return True
+        with self.lock:
+            if self.entries.get(token) is entry:
+                self.remove(token)
+        return True
+
+    def run(self):
+        while not self.stop.is_set():
+            if not self.deliver():
+                self.stop.wait(.5)
+
+    def status(self):
+        with self.lock:
+            n = len(self.entries)
+            if n:
+                if self.paused:
+                    return "Clip uploads paused. Recording is disabled."
+                suffix = " Keep game open." if any(isinstance(e.payload,dict) for e in self.entries.values()) else ""
+                return f"{n} clip{'s' if n!=1 else ''} waiting to sync."+suffix
+            return self.warning
 
 
 def make_url(key, pad, issued):
@@ -208,6 +381,7 @@ class Companion:
         data = json.loads(protect(self.vault.read_bytes(), True)) if not self.session_only and self.vault.exists() else {}
         self.players = {i: p for i, p in data.get("players", {}).items()
                         if p["remember"] and p["expires"] > time.time()}
+        self.clips = ClipOutbox(folder, self.players, self.session_only)
         self.queue = data.get("queue", {})
         self.snapshots = data.get("snapshots", {})
         self.seen = set()
@@ -236,13 +410,15 @@ class Companion:
 
     def publish(self, changed=False):
         if changed:
+            self.clips.update(self.players)
             self.roster = "r" + secrets.token_hex(12) if self.players else "off"
             if self.players:
                 self.snapshots[self.roster] = {i: p["key"] for i, p in self.players.items()}
             self.save()
         names = [self.players.get(str(i), {}).get("alias", "Guest") for i in range(1, 5)]
         pending, width, bits = 0, 0, ""
-        note = self.note
+        self.clip_status = self.clips.status()
+        note = self.clip_status or self.note
         if self.pending:
             pending = self.pending["pad"]
             width, bits = self.pending["qr"]
@@ -524,12 +700,24 @@ class Companion:
             elif op == "poll" and not r["host"] and result.get("address"):
                 self.room_status("join "+result["address"])
                 self.room = None
-        except (Rejected, OSError, KeyError, ValueError):
+            r["misses"] = 0
+        except Rejected:
             self.room_status("error Invite declined or no longer available." if r.get("host") else "error Room unavailable. Check the code and try again.")
+            self.close_room()
+        except (OSError, KeyError, ValueError):
+            # A poll only reads the existing room. Keep the original deadline
+            # and ticket, and never repeat an invite, request or approval.
+            if op == "poll" and r.get("misses", 0) < 2:
+                r["misses"] = r.get("misses", 0)+1
+                r["poll"] = time.monotonic()+4
+                return
+            self.room_status("error Could not confirm with Match Lab. Check your connection and try again.")
             self.close_room()
 
     def tick(self):
         self.commands()
+        if self.clip_status != self.clips.status():
+            self.publish()
         self.rooms()
         self.presence()
         now = time.monotonic()
@@ -561,9 +749,15 @@ class Companion:
         return child.returncode
 
     def monitor(self, running):
-        with Recorder(self.ipc, self.folder, call) as recorder:
-            self.recorder = recorder if recorder.exe else None
-            self.monitor_game(running)
+        worker = threading.Thread(target=self.clips.run, daemon=True)
+        worker.start()
+        try:
+            with Recorder(self.ipc, self.folder, self.clips.enqueue) as recorder:
+                self.recorder = recorder if recorder.exe else None
+                self.monitor_game(running)
+        finally:
+            self.clips.stop.set()
+            worker.join(timeout=2)
 
     def monitor_game(self, running):
         scan_at = 0

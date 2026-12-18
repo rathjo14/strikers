@@ -15,6 +15,8 @@ STRIDE = 64 + 1280*720*3
 FPS = 25
 LIMIT = 720  # one independent keyframe group per second of active play
 MAX_BYTES = 6000000
+# Ease the dissolve in and out. FFmpeg's P runs from 1 (outgoing) to 0.
+DISSOLVE = "xfade=transition=custom:expr='B+(A-B)*P*P*(3-2*P)'"
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MP4 = ["-pix_fmt","yuv420p","-g",str(FPS),"-sc_threshold","0","-bf","0",
        "-video_track_timescale","1000","-movflags","+frag_keyframe+empty_moov+default_base_moof+skip_trailer",
@@ -138,13 +140,13 @@ class Buffer:
                 return round((frame-a)*(n-1)/(b-a-1))
             # A short dissolve in the handles. Do not blend over a scoring
             # frame when a scene ends at the whistle or starts at kickoff.
-            overlap = min(6,previous,min(position(at) for at,_ in actions),n//3)
+            overlap = min(8,previous,min(position(at) for at,_ in actions),n//3)
             length -= overlap
             graph.append(f"[s{j}]trim=start_frame={start}:end_frame={start+b-a},"
                          f"settb=AVTB,setpts=N*40000*{n}/{b-a},fps={FPS},"
                          f"tpad=stop_mode=clone:stop={n},trim=end_frame={n},settb=AVTB[shot{j}]")
             if j:
-                join = (f"xfade=transition=fade:duration={overlap/FPS}:offset={length/FPS}"
+                join = (f"{DISSOLVE}:duration={overlap/FPS}:offset={length/FPS}"
                         if overlap else "concat=n=2:v=1:a=0")
                 graph.append(f"[{last}][shot{j}]{join}[mix{j}]")
             last = f"mix{j}" if j else "shot0"
@@ -153,15 +155,15 @@ class Buffer:
             length += n
             previous = min(n//3,n-1-max(position(at) for at,_ in actions))
         # Ease in, then hold the last frame briefly before the fade out.
-        fade_in = min(4,markers[0]["at"])
+        fade_in = min(4,min(m["at"] for m in markers))
         lead = f"fade=in:s=0:n={fade_in}," if fade_in else ""
         graph.append(f"[{last}]tpad=stop_mode=clone:stop=10,settb=1/{FPS},setpts=N,{lead}"
                      f"fade=out:s={length+1}:n=8,format=yuv420p[out]")
         for budget in (42000,32000):
-            rate = min(3600,budget*FPS//(length+10))
+            rate = min(4600,budget*FPS//(length+10))
             result = subprocess.run([exe,"-loglevel","error","-nostdin","-threads","2","-i","pipe:0",
                 "-filter_complex_threads","1","-filter_complex",";".join(graph),"-map","[out]",
-                "-an","-c:v","libx264","-threads","2","-preset","veryfast","-crf","18",
+                "-an","-c:v","libx264","-threads","2","-preset","veryfast","-crf","17",
                 "-maxrate",f"{rate}k","-bufsize",f"{rate}k","-r",str(FPS),*MP4],
                 input=source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=100,creationflags=FLAGS)
             if result.returncode or not result.stdout:
@@ -286,14 +288,8 @@ class Recorder:
             try:
                 movie = film.edit(self.exe,job["cuts"])
                 if movie:
-                    for attempt in range(3):
-                        try:
-                            self.send("film",id=ref,key=grant,clip=job["clip"],**movie)
-                            break
-                        except OSError:
-                            if attempt==2:
-                                raise
-                            time.sleep(2+attempt*3)
+                    # ClipOutbox owns storage and network retries. Keep editing while offline.
+                    self.send("film",id=ref,key=grant,clip=job["clip"],**movie)
             except (OSError,ValueError,RuntimeError,struct.error,KeyError,subprocess.TimeoutExpired):
                 pass  # Video failure never invalidates a score.
         if saves is not None:

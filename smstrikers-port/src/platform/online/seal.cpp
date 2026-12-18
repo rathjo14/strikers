@@ -22,6 +22,12 @@ void make_nonce(uint8_t nonce[24], uint64_t seq, uint32_t linkId)
 
 void KeyPairFromSecret(KeyPair* pair) { crypto_x25519_public_key(pair->publicKey, pair->secret); }
 
+void InviteHint(const uint8_t guestPublic[32], bool reply, uint8_t out[16])
+{
+    const char* label = reply ? "strikers LAN answer v1" : "strikers LAN search v1";
+    crypto_blake2b_keyed(out, 16, guestPublic, 32, (const uint8_t*)label, std::strlen(label));
+}
+
 bool DeriveLinkKeys(const uint8_t mySecret[32], const uint8_t theirPublic[32],
                     const uint8_t guestPublic[32], const uint8_t hostPublic[32],
                     const uint8_t nonce[16], uint32_t linkId, uint8_t guestToHost[32],

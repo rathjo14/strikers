@@ -511,6 +511,59 @@ void TestCouches()
     CHECK(a->State().desync == ONLINE_DESYNC_NONE);
 }
 
+void TestPrivateRoutes()
+{
+    // The invitation contains a public address. The LAN path must work without
+    // NAT loopback or a second open firewall port for Nearby.
+    for (int mode = 0; mode < 5; ++mode)
+    {
+        World w(43);
+        Machine* a = w.Add(0x0A000001, 0, 60, 1, TestIdentity(), "private");
+        Machine* b = w.Add(0x0A000002, 0, 60, 1, TestIdentity(), "private");
+        CHECK(a->session.Host(41212, "Alice", true));
+        KeyPair key = {};
+        key.secret[0] = 91;
+        KeyPairFromSecret(&key);
+        CHECK(a->session.ApproveGuest(a->State().roomId, key.publicKey));
+        if (mode == 1) // Different networks. Only the public address works.
+        {
+            w.net.silenced.push_back(0xFFFFFFFFu);
+            w.net.alias[0xCB007109] = a->ip;
+        }
+        if (mode == 2) // A different invitation must never discover this host.
+            key.secret[1] = 37;
+        if (mode == 3)
+            CHECK(a->session.ApproveGuest(a->State().roomId, NULL));
+        if (mode == 4) // A nearby host answers, but the game path to it fails.
+        {
+            w.net.alias[a->ip] = 0x0A000003;
+            w.net.alias[0xCB007109] = a->ip;
+        }
+        CHECK(b->session.Join("203.0.113.9:41212", "Bob", key.secret));
+        CHECK(b->State().checkingLan);
+        if (mode == 4)
+        {
+            // Once WELCOME comes back through the public mapping the simulator
+            // uses the host's real IP for subsequent sealed traffic.
+            CHECK(w.RunUntil([&] { return b->State().joinStage == ONLINE_JOIN_HANDSHAKE; }, 3));
+            w.net.alias.erase(a->ip);
+        }
+        if (mode == 2 || mode == 3)
+        {
+            CHECK(w.RunUntil([&] { return b->State().phase == ONLINE_PHASE_ERROR; }, 8));
+            CHECK(b->State().error == ONLINE_ERR_UNREACHABLE);
+            CHECK(a->State().machineCount == 1);
+        }
+        else
+        {
+            CHECK(w.RunUntil([&] { return b->State().phase == ONLINE_PHASE_ROOM; }, 5));
+            CHECK(b->State().roomKind == (mode == 0 ? ONLINE_ROOM_LAN : ONLINE_ROOM_DIRECT));
+            CHECK(!b->State().checkingLan);
+            CHECK(a->State().machineCount == 2);
+        }
+    }
+}
+
 void TestRefusals()
 {
     {
@@ -2260,6 +2313,7 @@ int main()
             fn();
     };
     run("refusals", TestRefusals);
+    run("private-routes", TestPrivateRoutes);
     run("mismatch", TestSetupMismatch);
     run("nearby", TestNearby);
     run("hostile", TestHostileGuest);

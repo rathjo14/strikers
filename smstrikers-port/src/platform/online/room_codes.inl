@@ -74,15 +74,17 @@ static void poll()
         std::fclose(f);
     }
     if (ImGui::GetTime()>=deadline)
-        SDL_strlcpy(response,"error Invite expired. Create a new room.",sizeof response);
+        SDL_strlcpy(response,approving ? "error Accepted, but no connection arrived. Check hosting or swap hosts."
+                                       : "error Invite expired. Create a new room.",sizeof response);
 }
 
 static void screen(const OnlineState& st, bool host)
 {
-    begin_screen("##roomcode",target[0] ? "Match invitation" : host ? "Private room" : "Join by code",friendName,false,22.f);
+    begin_screen("##roomcode",target[0] ? "Match invitation" : host ? "Private room" : "Join by code",friendName,false,host ? 27.f : 22.f);
     bool cancel = back_pressed();
     const char* route = st.publicState==ONLINE_PUBLIC_OPEN ? st.publicAddress :
-        st.relayState>=ONLINE_RELAY_READY ? st.relayAddress : nullptr;
+        st.relayState>=ONLINE_RELAY_READY ? st.relayAddress :
+        st.publicState==ONLINE_PUBLIC_FOUND && !st.portConflict && st.publicAddress[0] ? st.publicAddress : nullptr;
     if (!ticket && host && !response[0] && route)
         begin(true);
     poll();
@@ -119,14 +121,18 @@ static void screen(const OnlineState& st, bool host)
             s_idleScreen = SCR_HOME;
         }
     } else if (!ticket) {
-        if (st.publicState==ONLINE_PUBLIC_LOOKING)
+        if (st.portConflict)
+            ImGui::TextWrapped("Your router already uses UDP %u. Change the host port in Online Settings and create a new room.", (unsigned)st.roomPort);
+        else if (st.publicState==ONLINE_PUBLIC_LOOKING)
             muted_text("Checking your router...");
+        else if (st.publicState==ONLINE_PUBLIC_SHARED)
+            ImGui::TextWrapped("Your network shares its internet address. Try hosting from home Wi-Fi or ask your friend to host.");
+        else if (st.publicState==ONLINE_PUBLIC_FAILED)
+            ImGui::TextWrapped("Could not find your internet address. Check your connection and reopen the room.");
+        else if (st.publicState==ONLINE_PUBLIC_NONE)
+            ImGui::TextWrapped("Internet hosting is off. Set online_public to 1 in strikers.ini and restart the game.");
         else
             ImGui::TextWrapped("Unable to open UDP port %u. Check Online Settings or ask your friend to host.",(unsigned)st.roomPort);
-#if defined(_WIN32)
-        if (PortHostingBlock(st.roomPort))
-            ImGui::TextWrapped("Windows Firewall may be blocking this port. Check Hosting Setup.");
-#endif
     } else {
         if (code[0]) ImGui::Text("Room code     %s",code);
         if (!std::strncmp(response,"ask ",4) && std::strlen(response)>69) {
@@ -157,6 +163,17 @@ static void screen(const OnlineState& st, bool host)
                 !std::strcmp(response,"approved") ? "Approved. Connecting..." : "Share privately. Valid for five minutes.");
         }
     }
+    if (host && st.relayState < ONLINE_RELAY_READY && st.publicState==ONLINE_PUBLIC_FOUND && !st.portConflict)
+        ImGui::TextWrapped("UDP %u is unconfirmed. Friends on your network can try a local connection. If a remote invite fails, swap hosts.",(unsigned)st.roomPort);
+#if defined(_WIN32)
+    if (host && st.roomPort && st.relayState < ONLINE_RELAY_READY) {
+        bool missing = false;
+        if (PortHostingBlock(st.roomPort,&missing))
+            ImGui::TextWrapped("Windows Firewall has a block for this game. Run Hosting Setup for UDP %u.",(unsigned)st.roomPort);
+        else if (missing)
+            ImGui::TextWrapped("No Windows allow rule found for this copy. If joining fails, run Hosting Setup for UDP %u in this folder.",(unsigned)st.roomPort);
+    }
+#endif
     if (row("cancel",host ? "Close private room" : "Cancel")) cancel=true;
     const Hint hints[] = {{PAD_BUTTON_B,T_HINT_BACK}};
     end_screen(hints,1);

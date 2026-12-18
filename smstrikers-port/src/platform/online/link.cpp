@@ -12,6 +12,8 @@ namespace
 {
 const uint64_t kHelloEveryUs = 250000;
 const uint64_t kJoinGiveUpUs = 5000000;
+const uint64_t kLanProbeUs = 400000;
+const uint64_t kLanTryUs = 1200000;
 const uint64_t kPendingExpiryUs = 10000000;
 const uint64_t kLinkDeadUs = 6000000;
 const uint64_t kIdleSendUs = 100000;
@@ -202,6 +204,38 @@ void Session::Receive(uint64_t now)
 void Session::OnDatagram(NetPipe* pipe, const NetAddr& from, const uint8_t* data, size_t size,
                          uint64_t now)
 {
+    // A hint is only an address candidate. Admission still requires the original
+    // private-room key and the sealed JOIN. Old builds ignore these short packets.
+    if (size == 20 && std::memcmp(data, "SLN", 3) == 0)
+    {
+        if (from.family != 4 || !AddrIsLanSource(from))
+            return;
+        uint8_t hint[20] = { 'S', 'L', 'N', 1 };
+        if (data[3] == 0 && pipe == m_game && m_private && now < m_approvalUntil)
+        {
+            InviteHint(m_approved, false, hint + 4);
+            if (std::memcmp(data + 4, hint + 4, 16) != 0)
+                return;
+            if (Since(now, m_discoverWindowUs) >= 1000000)
+            {
+                m_discoverWindowUs = now;
+                m_discoverCount = 0;
+            }
+            if (++m_discoverCount > kMaxAnnouncesPerSecond)
+                return;
+            InviteHint(m_approved, true, hint + 4);
+            SendPlain(m_game, from, hint, sizeof hint);
+        }
+        else if (data[3] == 1 && pipe == m_search && m_join.active && m_join.probeLan &&
+                 m_join.stage == ONLINE_JOIN_CONTACTING && !m_join.local.family &&
+                 from.port == m_join.port && Since(now, m_join.startUs) < kLanProbeUs)
+        {
+            InviteHint(m_join.key.publicKey, true, hint + 4);
+            if (std::memcmp(data + 4, hint + 4, 16) == 0)
+                m_join.local = from;
+        }
+        return;
+    }
     // A STUN reply comes only from the server's address and is never a session datagram.
     if (pipe == m_game && m_public.stunAddr.family != 0 && AddrEqual(from, m_public.stunAddr))
     {
@@ -405,6 +439,8 @@ void Session::OnWelcome(const NetAddr& from, const Welcome& w, uint64_t now)
     Wipe(h2g, sizeof h2g);
     l->lastHeardUs = now;
     m_join.stage = ONLINE_JOIN_HANDSHAKE;
+    if (m_join.probeLan && m_join.local.family && AddrEqual(from, m_join.local))
+        m_roomKind = ONLINE_ROOM_LAN;
 
     Message m;
     std::memset(&m, 0, sizeof m);
@@ -914,6 +950,28 @@ void Session::JoinTimers(uint64_t now)
     }
     if (m_join.stage != ONLINE_JOIN_CONTACTING)
         return;
+    const uint64_t elapsed = Since(now, m_join.startUs);
+    if (m_join.probeLan && !m_join.local.family && elapsed < kLanProbeUs && m_search)
+    {
+        if (m_join.probes == 0 || (m_join.probes == 1 && elapsed >= kLanProbeUs / 2))
+        {
+            uint8_t probe[20] = { 'S', 'L', 'N', 0 };
+            InviteHint(m_join.key.publicKey, false, probe + 4);
+            NetAddr targets[16];
+            const int count = m_env->BroadcastTargets(targets, 16, m_join.port);
+            for (int i = 0; i < count; ++i)
+                SendPlain(m_search, targets[i], probe, sizeof probe);
+            ++m_join.probes;
+        }
+        return;
+    }
+    const bool local = m_join.local.family && elapsed < kLanTryUs;
+    // Preserve the normal internet retry budget, including relay fallback.
+    if (m_join.probeLan && !local)
+    {
+        m_join.probeLan = false;
+        m_join.firstHelloUs = m_join.helloUs = 0;
+    }
     if (m_join.firstHelloUs == 0)
     {
         // The interface a link-local address belongs to cannot travel in a NetAddr.
@@ -943,7 +1001,7 @@ void Session::JoinTimers(uint64_t now)
     uint8_t out[kHelloSize];
     EncodeHello(h, out);
     // An IPv4-only socket, or a device with no IPv6 route, fails the send at once.
-    if (m_game != NULL && m_game->Send(m_join.host, out, sizeof out) != 0 &&
+    if (m_game != NULL && m_game->Send(local ? m_join.local : m_join.host, out, sizeof out) != 0 &&
         m_join.host.family == 6)
         Fail(ONLINE_ERR_UNREACHABLE,
              "This device couldn't send to that IPv6 address. Enter the room's IPv4 address.");

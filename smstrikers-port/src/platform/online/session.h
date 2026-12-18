@@ -466,6 +466,9 @@ class Session
         int stage;
         bool resolving;
         NetAddr host;
+        NetAddr local;
+        bool probeLan;
+        int probes;
         uint16_t port;
         KeyPair key;
         uint8_t nonce[16];

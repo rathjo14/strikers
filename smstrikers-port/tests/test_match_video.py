@@ -1,6 +1,8 @@
 """Offline tests. No controller grants, network, desktop or microphone."""
 from pathlib import Path
+import base64
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -67,6 +69,30 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(len(calls),1)
             op, data = calls[0]
             self.assertEqual((op,data["clip"]),("film","evil"))
-            self.assertEqual([m["at"] for m in data["markers"]],[10,12,27])
+            # 23 frames in the first merged scene, 7 safe frames of overlap.
+            self.assertEqual([m["at"] for m in data["markers"]],[10,12,26])
             self.assertFalse(recorder.buffers["1797600001-2"].groups)
             self.assertFalse(list(root.glob("film-*")))
+
+    @unittest.skipUnless(video.encoder(), "FFmpeg unavailable")
+    def test_dissolve_preserves_chapter_frames(self):
+        exe = video.encoder()
+        film = video.Buffer(exe)
+        for i in range(90):
+            # Black -> white with a grey action frame in each scene.
+            level = 120 if i in (20,65) else (0 if i<45 else 255)
+            film.process.stdin.write(bytes([level])*(video.STRIDE-64))
+            film.times.append(i*4)
+        self.assertTrue(film.finish())
+        cuts = [dict(start=0,t=80,end=156),dict(start=200,t=260,end=356)]
+        film.keep(cuts)
+        edit = film.edit(exe,cuts)
+        pixels = subprocess.run([exe,"-loglevel","error","-i","pipe:0","-vf","scale=1:1",
+                                 "-f","rawvideo","-pix_fmt","gray","pipe:1"],
+                                input=base64.b64decode(edit["video"]),stdout=subprocess.PIPE,
+                                timeout=15,check=True,creationflags=video.FLAGS).stdout
+        for marker in edit["markers"]:
+            self.assertAlmostEqual(pixels[marker["at"]],120,delta=7)
+        self.assertEqual(list(pixels[32:41]),sorted(pixels[32:41]))
+        self.assertLess(pixels[33],22)
+        self.assertGreater(pixels[39],233)

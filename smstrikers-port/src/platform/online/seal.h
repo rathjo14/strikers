@@ -17,6 +17,9 @@ struct KeyPair
 // `secret` must already hold 32 random bytes.
 void KeyPairFromSecret(KeyPair* pair);
 
+// One-use routing hints for a private invite. Never broadcast HELLO or an identity.
+void InviteHint(const uint8_t guestPublic[32], bool reply, uint8_t out[16]);
+
 // Both sides derive the same two keys; false for a low-order peer key.
 bool DeriveLinkKeys(const uint8_t mySecret[32], const uint8_t theirPublic[32],
                     const uint8_t guestPublic[32], const uint8_t hostPublic[32],

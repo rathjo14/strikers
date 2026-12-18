@@ -687,7 +687,7 @@ int Session::Join(const char* address, const char* nickname, const uint8_t* secr
     m_join.stage = ONLINE_JOIN_RESOLVING;
     m_join.port = port;
     m_join.startUs = now;
-    std::snprintf(m_join.text, sizeof m_join.text, "%s", address);
+    std::snprintf(m_join.text, sizeof m_join.text, "%s", secret ? "the private invite" : address);
     if (secret)
         std::memcpy(m_join.key.secret, secret, sizeof m_join.key.secret);
     if ((!secret && !m_env->Random(m_join.key.secret, sizeof m_join.key.secret)) ||
@@ -703,7 +703,20 @@ int Session::Join(const char* address, const char* nickname, const uint8_t* secr
     std::memcpy(m_local[0].name, m_nickname, sizeof m_local[0].name);
 
     if (AddrParseNumeric(host, port, &m_join.host))
+    {
         m_join.stage = ONLINE_JOIN_CONTACTING;
+        // Private invites normally carry the router's outside address. Look for
+        // the approved host on its actual game port before attempting hairpin NAT.
+        if (secret && m_join.host.family == 4 && !AddrIsLanSource(m_join.host) &&
+            port >= 1025 && port <= 49151)
+        {
+            if (!m_search)
+                m_search = m_env->OpenPipe(PIPE_SEARCH, 0, &err);
+            m_join.probeLan = m_search != NULL;
+            if (m_join.probeLan && !m_searching)
+                m_searchCloseUs = now + 1000000;
+        }
+    }
     else
     {
         m_join.resolving = true;
@@ -1655,6 +1668,8 @@ void Session::HostJoin(Link& link, const MsgJoin& j)
 
     m_approvalUntil = 0;
     link.machine = free;
+    if (m_private)
+        m_roomKind = AddrIsLanSource(link.addr) ? ONLINE_ROOM_LAN : ONLINE_ROOM_DIRECT;
     RoomMachine& rm = m_room[free];
     std::memset(&rm, 0, sizeof rm);
     for (int h = 0; h < ONLINE_MAX_LOCAL_HUMANS; h++)
@@ -1815,6 +1830,7 @@ void Session::FillState(uint64_t now)
     std::memset(&s, 0, sizeof s);
     s.phase = m_phase;
     s.joinStage = m_join.stage;
+    s.checkingLan = m_join.active && m_join.probeLan && !m_join.local.family;
     s.joinSeconds =
         m_phase == ONLINE_PHASE_JOINING ? (float)(Since(now, m_join.startUs)) / 1e6f : 0.0f;
     s.roomKind = m_roomKind;

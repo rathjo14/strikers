@@ -22,7 +22,12 @@ Press F5 for Online Play. Both players must sign in. Online Play shows your
 alias and availability to approved Match Lab players. Your lowest-numbered
 linked controller represents you. Select an available player to invite them.
 They can accept or decline. An accepted invite connects automatically.
+If a connection drops while waiting for a reply, Match Lab checks again
+up to twice without sending another invitation.
 Direct connections share network addresses between devices.
+Updated private invites look for the approved host on your local network first.
+If the local check gets no reply, the game tries the internet route automatically.
+If both fail, avoid isolated guest Wi-Fi, check the host's game port or swap hosts.
 
 For a code instead, choose Create room on a reachable host. Share the
 six-character code privately. Your friend chooses Join by code. Compare the
@@ -41,6 +46,12 @@ Completed games with participating linked controllers share results and replays 
 the linked players. Guests can play offline without signing in. Disconnected online games
 are skipped. On Windows and Mac reopen the game later to retry queued uploads.
 
+In the updated Match Lab, League counts results with linked players on opposing
+sides. Online matches count once both sides sync. Link an opponent on another
+controller for a local rivalry. Choose All games to include solo games,
+unlinked opponents and results waiting for the other player. Badges keep their
+own requirements. Your league record is separate from your collection.
+
 Linked games can record a silent copy of the game picture for browser highlights.
 Only the game render is captured. Your desktop, webcam and microphone stay private.
 The companion buffers up to 12 minutes of active play in memory at 720p. Only
@@ -48,9 +59,15 @@ earned badge clips and highlights saved in-game upload. Press Y within five minu
 of the result to save a clip. Older bookmarks may have only an overhead replay.
 Match reports and overhead replay data still cover the whole match.
 Featured favorites are visible to approved league members. Other footage stays private
-to participants. Leave the game running while video uploads. Scores and video upload
-separately. Video cannot resume after quitting. Set STRIKERS_MATCH_VIDEO=0 in your
-environment before launch to skip recording on this device.
+to participants. Scores and video upload separately. Keep the game open until the
+score syncs and the clips finish editing. F8 shows how many clips are waiting.
+
+For remembered controllers on Windows and Mac, up to 24 finished clips can wait
+encrypted on this computer for up to 24 hours or until the link expires. Reopen
+the game with the same controller link to retry. Signing out cancels queued clips.
+Linux and temporary links retry only while the game stays open. Unfinished edits
+cannot resume. Set STRIKERS_MATCH_VIDEO=0 before launch to skip recording and
+pause pending clips on this device. Their original expiry still applies.
 
 If an update appears, press U to open the release on GitHub. Download the matching
 archive for Windows, Intel Mac (x86_64) or Apple Silicon (arm64). Extract to a new folder.

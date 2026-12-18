@@ -74,7 +74,7 @@ def start(args, folder, index, port):
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def verify(logs, case):
+def verify(logs, case, exit_during=None):
     host, guest = logs
     require("host started" in host and "guest ready" in guest, "Room did not start")
     for log in logs:
@@ -125,6 +125,11 @@ def verify(logs, case):
         require(all("voted rematch" in log for log in logs), "Missing rematch votes")
     ends = [re.findall(r"last tick t=(\d+), hash (\w+)", log) for log in logs]
     require(ends[0] == ends[1] and len(ends[0]) == count, "Final ticks or hashes disagree or missing")
+    if exit_during:
+        # The departing client can quit before the next dump. Compare the
+        # scores in the confirmed reports instead, along with every play.
+        print("PASS matching final ticks and hashes", ends[0])
+        return
     scores = [re.search(r"score=(\d+-\d+)", log.rsplit("last tick t=", 1)[1]) for log in logs]
     require(all(scores) and scores[0][1] == scores[1][1], "Final score missing or different")
     print("PASS", case, "final ticks and hashes", ends[0], "last score", scores[0][1])
@@ -185,10 +190,26 @@ def run(args):
         favorites = [set(), set()]
         receipts = [set(), set()]
         finish = None
+        departing = None
         while time.monotonic() < deadline:
             logs = [read(folder) for folder in jobs]
+            if args.exit_during and departing is None and all("last tick t=" in log for log in logs):
+                endings = [log.rsplit("last tick t=", 1)[1] for log in logs]
+                if args.exit_during == "celebration":
+                    require(all("[reel] play " not in e for e in endings), "Missed celebration")
+                    if all("[nis]" in e for e in endings):
+                        departing = 1
+                elif all("[reel] play " in e for e in endings):
+                    departing = 0
+                if departing is not None:
+                    send(list(jobs)[departing], "quit")
+                    finish = time.monotonic() + 12
             for index, ((folder, proc), log) in enumerate(zip(jobs.items(), logs)):
+                if index == departing:
+                    continue
                 require(proc.poll() is None, folder.name + " exited early")
+                if args.exit_during and "last tick t=" in log:
+                    continue
                 if args.reel and args.record:
                     for report in (folder / "match-history").glob("*.txt"):
                         if report.stem in receipts[index]:
@@ -243,14 +264,18 @@ def run(args):
                 if all(log.count("pause resumes t=") >= 6 for log in logs):
                     finish = finish or time.monotonic() + 5
             elif args.case.endswith("-leaves"):
-                if any("leaving the match" in log for log in logs):
+                if args.finish_handoff:
+                    survivor = logs[int(args.case == "host-leaves")]
+                    if "last tick t=" in survivor:
+                        finish = finish or time.monotonic() + 1
+                elif any("leaving the match" in log for log in logs):
                     finish = finish or time.monotonic() + 7
             elif all(log.count("last tick t=") >= target for log in logs):
                 if not args.reel or all(log.count("reel finished, opening vote") == target for log in logs):
                     finish = finish or time.monotonic() + 1
             if finish and time.monotonic() >= finish:
                 break
-            time.sleep(.6)
+            time.sleep(.1 if args.exit_during and any("last tick t=" in log for log in logs) else .6)
         else:
             raise RuntimeError("Test timed out. Check the logs for overtime or stalled play")
     finally:
@@ -272,7 +297,12 @@ def run(args):
     if args.incompatible_guest:
         print("PASS incompatible guest rejected before kickoff")
         return
-    verify([read(folder) for folder in jobs], args.case)
+    verify([read(folder) for folder in jobs], args.case, args.exit_during)
+    if args.exit_during:
+        require(departing is not None, "Post-match exit did not run")
+        verify_recordings(jobs, args.case)
+        print("PASS both confirmed reports survived", ("host","guest")[departing], "exit during", args.exit_during)
+        return
     if args.reel:
         for folder in jobs:
             for ending in read(folder).split("last tick t=")[1:]:
@@ -293,6 +323,10 @@ def run(args):
         print("PASS", args.relay, pair.forwarded, "relayed game packets")
     if args.record:
         verify_recordings(jobs, args.case)
+        if args.finish_handoff:
+            require(all("full-time badges" not in read(folder) for folder in jobs),
+                    "Unexpected award after a CPU handoff")
+            print("PASS survivor finished with CPU and no linked result")
     if args.film:
         recorder.stop.set()
         capture.join(10)
@@ -342,7 +376,15 @@ if __name__ == "__main__":
     checks.add_argument("--incompatible-guest", type=Path, help="Older game executable expected to get a protocol error")
     cli.add_argument("--seed", type=int, default=514, help="Controller input seed, not the match seed")
     cli.add_argument("--film", action="store_true", help="Render the local host and encode temporary game video")
+    cli.add_argument("--exit-during", choices=("celebration","highlights"),
+                     help="Quit one client after confirmation and verify both recordings")
+    cli.add_argument("--finish-handoff", action="store_true",
+                     help="Finish the match with a CPU substitute and verify no linked result")
     args = cli.parse_args()
+    if args.finish_handoff and (not args.case.endswith("-leaves") or not args.record or args.incompatible_guest):
+        cli.error("--finish-handoff requires --record with a host-leaves or guest-leaves case")
+    if args.exit_during and (args.case != "match" or not args.reel or not args.record or args.film):
+        cli.error("--exit-during requires --case match --reel --record without --film")
     if args.film and not (args.record and args.reel):
         cli.error("--film requires --record --reel")
     if args.reel and (args.case not in ("match", "rematch") or args.incompatible_guest):

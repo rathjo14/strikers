@@ -35,7 +35,8 @@ bool covers(const wchar_t* list, unsigned port)
     return false;
 }
 
-bool hasBlock(const wchar_t* exe, unsigned port)
+enum { Unknown, Block, NoAllow, Allow };
+int checkApp(const wchar_t* exe, unsigned port)
 {
     ComPtr<INetFwPolicy2> policy;
     ComPtr<INetFwRules> rules;
@@ -46,8 +47,9 @@ bool hasBlock(const wchar_t* exe, unsigned port)
                                 IID_PPV_ARGS(policy.GetAddressOf()))) ||
         FAILED(policy->get_CurrentProfileTypes(&active)) || FAILED(policy->get_Rules(&rules)) ||
         FAILED(rules->get__NewEnum(&items)) || FAILED(items.As(&iter)))
-        return false;
+        return Unknown;
 
+    bool allowed = false;
     VARIANT item;
     VariantInit(&item);
     while (iter->Next(1, &item, nullptr) == S_OK)
@@ -61,7 +63,7 @@ bool hasBlock(const wchar_t* exe, unsigned port)
         NET_FW_RULE_DIRECTION direction;
         long profiles, protocol;
         if (!rule || FAILED(rule->get_Enabled(&enabled)) || !enabled ||
-            FAILED(rule->get_Action(&action)) || action != NET_FW_ACTION_BLOCK ||
+            FAILED(rule->get_Action(&action)) ||
             FAILED(rule->get_Direction(&direction)) || direction != NET_FW_RULE_DIR_IN ||
             FAILED(rule->get_Profiles(&profiles)) || !(profiles & active) ||
             FAILED(rule->get_Protocol(&protocol)) ||
@@ -76,15 +78,17 @@ bool hasBlock(const wchar_t* exe, unsigned port)
         match = protocol == NET_FW_IP_PROTOCOL_ANY ||
                 (SUCCEEDED(rule->get_LocalPorts(&ports)) && covers(ports, port));
         SysFreeString(ports);
-        if (match)
-            return true;
+        if (match && action == NET_FW_ACTION_BLOCK)
+            return Block;
+        if (match && action == NET_FW_ACTION_ALLOW)
+            allowed = true;
     }
-    return false;
+    return allowed ? Allow : NoAllow;
 }
 // One outstanding query. The UI owns the port until the worker posts a result.
 struct Query {
     unsigned port = 0;
-    std::atomic<int> result{0}; // -1 pending, 0 clear or unknown, 1 possible block
+    std::atomic<int> result{Unknown}; // -1 while the background check runs
 };
 
 void CALLBACK checkRules(PTP_CALLBACK_INSTANCE, void* context)
@@ -92,28 +96,28 @@ void CALLBACK checkRules(PTP_CALLBACK_INSTANCE, void* context)
     auto& query = *static_cast<Query*>(context);
     wchar_t path[32768];
     DWORD n = GetModuleFileNameW(nullptr, path, 32768);
-    bool blocked = false;
+    int status = Unknown;
     if (n && n < 32768 && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
     {
-        blocked = hasBlock(path, query.port);
+        status = checkApp(path, query.port);
         CoUninitialize();
     }
-    query.result.store(blocked ? 1 : 0);
+    query.result.store(status);
 }
 } // namespace
 
 // Called only on the UI thread. A matching rule can have further address/interface
 // restrictions, so present it as a possible cause rather than proof of a dropped packet.
-bool PortHostingBlock(unsigned port)
+bool PortHostingBlock(unsigned port, bool* missing)
 {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point next;
     static Query query;
-    static bool blocked = false;
+    static int status = Unknown;
     const int result = query.result.load();
     if (result >= 0)
     {
-        blocked = query.port == port && result == 1;
+        status = query.port == port ? result : Unknown;
         if (query.port != port || Clock::now() >= next)
         {
             query.port = port;
@@ -123,6 +127,8 @@ bool PortHostingBlock(unsigned port)
                 query.result.store(0);
         }
     }
-    return query.port == port && blocked;
+    if (missing)
+        *missing = query.port == port && status == NoAllow;
+    return query.port == port && status == Block;
 }
 #endif

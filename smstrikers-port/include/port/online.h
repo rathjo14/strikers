@@ -322,10 +322,11 @@ typedef struct OnlineState
 {
     int phase;              // ONLINE_PHASE_*
     int joinStage;          // ONLINE_JOIN_*, while joining
+    int checkingLan;        // waiting for an approved host's local route hint
     float joinSeconds;      // since the join began
 
     // The address guests use.
-    int roomKind;           // ONLINE_ROOM_*: how this machine reached the room; a host's is DIRECT
+    int roomKind;           // ONLINE_ROOM_*: local or direct route for this connection
     char roomAddress[ONLINE_ADDRESS_MAX];
     uint16_t roomPort;
     // A host's other addresses with the room's port, such as a VPN's.

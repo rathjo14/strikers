@@ -29,7 +29,7 @@
 
 #include <aurora/imgui.h>
 #if defined(_WIN32)
-bool PortHostingBlock(unsigned port);
+bool PortHostingBlock(unsigned port, bool* missing = nullptr);
 #endif
 // Declared here: aurora's gfx.hpp needs WebGPU headers the game target does not have.
 namespace aurora
@@ -1618,7 +1618,10 @@ void draw_connecting(const OnlineState& st)
     switch (st.joinStage)
     {
     case ONLINE_JOIN_RESOLVING:  stage = format(text(T_STAGE_RESOLVING), where); break;
-    case ONLINE_JOIN_CONTACTING: stage = text(T_STAGE_CONTACTING); break;
+    case ONLINE_JOIN_CONTACTING:
+        stage = codes::joining ? (st.checkingLan ? "Checking the local network..." :
+            "Contacting the invited host...") : text(T_STAGE_CONTACTING);
+        break;
     case ONLINE_JOIN_HANDSHAKE:  stage = text(T_STAGE_HANDSHAKE); break;
     default:                     stage = text(T_STAGE_ADMITTED); break;
     }
@@ -1786,7 +1789,7 @@ void draw_room(const OnlineState& st)
     else if (st.relayState == ONLINE_RELAY_WAITING && st.machineCount == 1)
         muted_text("Waiting for relay. Direct invites are still available.");
     else if (st.machineCount > 1)
-        muted_text("Direct connection");
+        muted_text(st.roomKind == ONLINE_ROOM_LAN ? "Local network connection" : "Direct connection");
     // One player per row, so Left and Right change sides instead of moving focus.
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     const float x0 = ImGui::GetCursorPosX();
@@ -2425,12 +2428,17 @@ void draw_error(const OnlineState& st)
     ImGui::SetCursorScreenPos(ImVec2(a.x + s + p * 0.8f, a.y));
     ImGui::PushFont(s_fonts->head);
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(error_sentence(st));
+    const bool inviteTimeout = st.error == ONLINE_ERR_UNREACHABLE && codes::joining;
+    ImGui::TextUnformatted(inviteTimeout ? "Your friend accepted, but the game could not connect." : error_sentence(st));
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(
         ImVec2(a.x, ImMax(ImGui::GetCursorScreenPos().y, a.y + s) + p * 1.5f));
-    if (st.error == ONLINE_ERR_UNREACHABLE && typed_home_address(st))
+    if (inviteTimeout)
+    {
+        ImGui::TextWrapped("On the same Wi-Fi, avoid guest networks that isolate devices. Otherwise, ask the host to check their game port and firewall, or swap hosts.");
+    }
+    else if (st.error == ONLINE_ERR_UNREACHABLE && typed_home_address(st))
         muted_text(text(T_ERR_HOME_ADDRESS));
     const bool ok = row("ok", text(T_OK));
     const Hint hints[] = { { PAD_BUTTON_A, T_OK } };
@@ -2722,7 +2730,7 @@ void follow_session(const OnlineState& st)
             remember(st.roomAddress[0] != '\0' ? st.roomAddress : s_address.text);
         }
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__SWITCH__))
-        if (phase!=ONLINE_PHASE_JOINING) codes::joining=false;
+        if (phase!=ONLINE_PHASE_JOINING && phase!=ONLINE_PHASE_ERROR) codes::joining=false;
 #endif
         const bool wasRoom =
             s_lastPhase == ONLINE_PHASE_HOSTING || s_lastPhase == ONLINE_PHASE_ROOM;

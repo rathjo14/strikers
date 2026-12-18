@@ -50,6 +50,13 @@ class ResponseTests(unittest.TestCase):
                 with self.assertRaises(expected):
                     m.call("submit", game={})
 
+    def test_incomplete_room_replies_are_connection_errors(self):
+        with mock.patch.object(m.request, "build_opener") as opener, mock.patch.object(m, "mac_https"):
+            for body in (b'{"result":', b'{"result":null}', b'[]'):
+                opener.return_value.open.return_value = io.BytesIO(body)
+                with self.assertRaises(OSError):
+                    m.call("room", op="poll")
+
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS login Keychain")
 class MacTests(unittest.TestCase):
@@ -117,6 +124,110 @@ class LinkTests(unittest.TestCase):
         self.api.assert_called_with("room",key="1"*64,op="leave")
         self.assertFalse(directory.exists())
 
+    def queue_clip(self, pad=1, clip="muda"):
+        movie = dict(id="a"*64, clip=clip, video="test-private-video",
+                     markers=[dict(start=0,t=100,at=25)], partial=False)
+        self.app.clips.enqueue("film", key=str(pad)*64, **movie)
+        return movie
+
+    def test_interrupted_clip_recovers_without_resubmitting_result(self):
+        self.link(1)
+        self.api.reset_mock()
+        movie = self.queue_clip()
+        self.queue_clip()
+        self.assertEqual(len(self.app.clips.entries),1)
+        self.api.side_effect = OSError("offline")
+        self.assertTrue(self.app.clips.deliver())
+        self.assertFalse(self.app.clips.deliver())  # backoff
+        self.assertIn("waiting",self.app.clips.status())
+        self.api.side_effect = None
+        self.api.return_value = {"complete":True}
+        if self.app.session_only:
+            self.assertFalse(self.app.clips.folder.exists())
+            return
+        path, = self.app.clips.folder.glob("*.bin")
+        self.assertNotIn(b"test-private-video",path.read_bytes())
+        self.assertNotIn(b"1"*64, m.protect(path.read_bytes(),True))
+        reopened = m.Companion(self.root,self.ipc)
+        self.assertTrue(reopened.clips.deliver())
+        self.assertFalse(path.exists())
+        self.assertFalse(reopened.clips.deliver())
+        self.assertEqual(self.api.call_args_list, [mock.call("film",key="1"*64,**movie)]*2)
+
+    def test_clip_retry_does_not_block_another_controller(self):
+        self.link(1)
+        self.link(2,remember=False)
+        self.queue_clip()
+        self.queue_clip(2,"y200")
+        self.api.side_effect = [{}, {"complete":True}, m.Rejected("PERMISSION_DENIED")]
+        out = self.app.clips
+        self.assertTrue(out.deliver())
+        self.assertTrue(out.deliver())
+        self.assertEqual(self.api.call_args.kwargs["key"], "2"*64)
+        self.assertFalse(out.deliver())
+        with mock.patch.object(m.time, "monotonic", return_value=time.monotonic()+10):
+            self.assertTrue(out.deliver())
+        self.assertFalse(out.entries)
+        self.assertFalse(list(out.folder.glob("*.bin")))
+
+    def test_clips_forget_expiry_and_no_remember(self):
+        self.link(1)
+        self.link(2,remember=False)
+        self.queue_clip(2)
+        self.assertFalse(self.app.clips.folder.exists())
+        self.queue_clip()
+        (self.ipc/"command.txt").write_text("1 forget\n")
+        self.app.commands()
+        self.queue_clip()  # late edit after sign-out
+        self.assertEqual(len(self.app.clips.entries),1)
+        self.assertFalse(list(self.app.clips.folder.glob("*.bin")))
+        with mock.patch.object(m.time, "time",return_value=time.time()+601):
+            self.app.clips.deliver()
+        self.assertFalse(self.app.clips.entries)
+        self.assertFalse(any(c.args[0]=="film" for c in self.api.call_args_list))
+
+    def test_clip_storage_failure_never_writes_plaintext(self):
+        self.link(1)
+        with mock.patch.object(m,"protect",side_effect=OSError("unavailable")):
+            self.queue_clip()
+        self.assertFalse(list(self.app.clips.folder.glob("*")))
+        self.api.return_value={"complete": True}
+        self.assertTrue(self.app.clips.deliver())
+        self.assertFalse(self.app.clips.entries)
+
+    def test_paused_clip_never_moves_to_a_replacement_account(self):
+        self.link(1)
+        self.queue_clip()
+        if self.app.session_only:
+            return
+        with mock.patch.dict(m.os.environ, STRIKERS_MATCH_VIDEO="0"):
+            paused = m.Companion(self.root,self.ipc)
+            self.assertIn("paused", paused.clips.status())
+            self.assertFalse(paused.clips.deliver())
+        path, = self.app.clips.folder.glob("*.bin")
+        replacement = {"1":dict(self.app.players["1"],key="9"*64)}
+        reopened = m.ClipOutbox(self.root,replacement,False)
+        self.assertFalse(reopened.deliver())
+        self.assertFalse(path.exists())
+        self.assertFalse(any(c.args[0]=="film" for c in self.api.call_args_list))
+
+    def test_clip_limits_and_restart_cleanup(self):
+        self.link(1)
+        self.app.players["1"]["expires"] = int(time.time()+2*86400)
+        self.app.clips.MAX_CLIPS = 1
+        self.queue_clip()
+        self.queue_clip(clip="evil")
+        self.assertEqual(len(self.app.clips.entries),1)
+        if not self.app.session_only:
+            folder = self.app.clips.folder
+            (folder/("f"*64+".tmp")).write_bytes(b"incomplete")
+            (folder/"unrelated.tmp").touch()
+            with mock.patch.object(m.time,"time",return_value=time.time()+86401):
+                expired = m.ClipOutbox(self.root,self.app.players,False)
+            self.assertFalse(expired.entries)
+            self.assertEqual([p.name for p in folder.iterdir()],["unrelated.tmp"])
+        self.assertFalse(any(c.args[0]=="film" for c in self.api.call_args_list))
+
     def test_revoked_and_targeted_invites(self):
         self.link(1)
         (self.ipc/"activity.txt").write_text("ready")
@@ -129,6 +240,63 @@ class LinkTests(unittest.TestCase):
         self.app.presence()
         self.assertEqual(self.app.roster,"off")
         self.assertFalse((self.ipc/"directory.txt").exists())
+
+    def test_interrupted_invite_wait_recovers_on_both_sides(self):
+        self.link(1)
+        public = "ab"*32
+        for command, reply, expected in [
+            ("invite "+"f"*24, dict(public=public, alias="Test2"), "ask "+public+" Test2"),
+            ("request ABCD23 "+public, dict(address="8.8.8.8:41210"), "join 8.8.8.8:41210")
+        ]:
+            with self.subTest(command=command):
+                self.api.reset_mock()
+                self.api.side_effect = [dict(code="ABCD23"), TimeoutError(), reply]
+                (self.ipc/"room.txt").write_text("77 "+command+"\n")
+                self.app.rooms()
+                deadline = self.app.room["until"]
+                self.app.room["poll"] = 0
+                self.app.rooms()
+                self.assertIsNotNone(self.app.room)
+                self.assertEqual(self.app.room["until"], deadline)
+                self.app.rooms()  # no immediate retry
+                self.assertEqual(self.api.call_count, 2)
+                self.app.room["poll"] = 0
+                self.app.rooms()
+                self.assertEqual((self.ipc/"invite.txt").read_text().strip(), "77 "+expected)
+                self.assertEqual([c.kwargs["op"] for c in self.api.call_args_list],
+                                 [command.split()[0], "poll", "poll"])
+                self.api.side_effect = None
+                self.app.close_room()
+
+    def test_invite_network_error_and_refusal_are_distinct(self):
+        self.link(1)
+        command = self.ipc/"room.txt"
+        response = self.ipc/"invite.txt"
+        command.write_text("77 invite "+"f"*24)
+        self.api.side_effect = TimeoutError()
+        self.app.rooms()
+        self.assertIn("connection", response.read_text())
+        self.assertIsNone(self.app.room)
+        self.api.side_effect = [dict(code="ABCD23"), m.Rejected("PERMISSION_DENIED"), {}]
+        command.write_text("78 invite "+"f"*24)
+        self.app.rooms()
+        self.app.room["poll"] = 0
+        self.app.rooms()
+        self.assertIn("no longer available", response.read_text())
+        self.assertIsNone(self.app.room)
+
+    def test_room_poll_retry_is_bounded_and_resets_on_success(self):
+        self.link(1)
+        (self.ipc/"room.txt").write_text("77 request ABCD23 "+"ab"*32)
+        self.api.side_effect = [{}, TimeoutError(), TimeoutError(), {"address":None},
+                                TimeoutError(), TimeoutError(), TimeoutError()]
+        self.app.rooms()
+        for _ in range(6):
+            self.assertIsNotNone(self.app.room)
+            self.app.room["poll"] = 0
+            self.app.rooms()
+        self.assertIsNone(self.app.room)
+        self.assertIn("connection", (self.ipc/"invite.txt").read_text())
 
     def test_room_commands(self):
         self.link(1)
