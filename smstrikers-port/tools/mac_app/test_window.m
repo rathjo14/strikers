@@ -32,6 +32,9 @@ static BOOL waitFor(NSRunningApplication *app, BOOL shown) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp finishLaunching];
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         NSWorkspace *ws = NSWorkspace.sharedWorkspace;
         NSRunningApplication *app = nil;
@@ -42,8 +45,16 @@ int main(int argc, const char **argv) {
         if (!app) return 1;
         NSLog(@"Launch Services started PID %d", app.processIdentifier);
         BOOL shown = waitFor(app, YES);
-        BOOL hidden = shown && [app hide] && waitFor(app, NO);
-        BOOL reopened = hidden && [ws openURL:url] && waitFor(app, YES);
+        // Give Launch Services time to finish registering the new app. The
+        // first frame can be visible before it accepts a hide request.
+        BOOL hidden = NO;
+        for (int i = 0; shown && !hidden && i < 5; i++) {
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
+            [app hide];
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
+            hidden = !visible(app.processIdentifier, NO);
+        }
+        BOOL reopened = shown && [ws openURL:url] && waitFor(app, YES);
         NSLog(@"Regular Dock app, visible window %d, hidden %d, reopened %d", shown, hidden, reopened);
         if (!reopened) return 1;
         BOOL requested = [app terminate];
@@ -54,6 +65,6 @@ int main(int argc, const char **argv) {
             [app forceTerminate];
             return 2;
         }
-        return reopened ? 0 : 1;
+        return hidden && reopened ? 0 : 1;
     }
 }
