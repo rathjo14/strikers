@@ -4,7 +4,7 @@ from check_release import inspect, required
 
 class ReleaseTests(unittest.TestCase):
     def test_layouts(self):
-        for platform in ("windows-x86_64", "macos-arm64", "macos-x86_64", "linux-arm64",
+        for platform in ("windows-x86_64", "macos-arm64", "macos-x86_64", "macos-intel-app", "linux-arm64",
                          "linux-x86_64", "switch"):
             with self.subTest(platform=platform):
                 files = {name: 1 for name in required(platform)}
@@ -12,6 +12,11 @@ class ReleaseTests(unittest.TestCase):
                 files[next(iter(files))] = 0
                 with self.assertRaises(ValueError):
                     inspect(platform, files.items())
+
+    def test_app_has_no_loose_helper(self):
+        files = [(name, 1) for name in required("macos-intel-app")]
+        with self.assertRaises(ValueError):
+            inspect("macos-intel-app", files + [("Strikers.app/Contents/Helpers/MatchLab", 1)])
 
     def test_private_or_unsafe_entries(self):
         files = [(name, 1) for name in required("windows-x86_64")]

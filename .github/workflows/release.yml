@@ -10,8 +10,11 @@ on:
       platform:
         description: 'Build one platform, or all; only all can create a release'
         type: choice
-        options: [all, macos-arm64, macos-x86_64, linux-x86_64, linux-arm64, windows-x86_64, switch]
+        options: [all, macos-arm64, macos-x86_64, macos-intel-app, linux-x86_64, linux-arm64, windows-x86_64, switch]
         default: all
+      intel_run:
+        description: 'For macos-intel-app only, reuse the Intel game from this successful release run'
+        type: string
       dry_run:
         description: 'Build and upload artifacts, but do not create a release'
         type: boolean
@@ -22,9 +25,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Repackage an already tested game so the new app can play the exact same
+  # Windows build. Only consume our own successful builds from the same branch.
+  intel-app:
+    if: inputs.platform == 'macos-intel-app'
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: smstrikers-port
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Verify source run and Intel archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.intel_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          gh api "$api" | jq -e --arg ref "$GITHUB_REF_NAME" '
+            .head_repository.id == .repository.id and .head_branch == $ref and
+            .path == ".github/workflows/release.yml" and .conclusion == "success" and
+            .event == "workflow_dispatch"'
+          info=$(gh api "$api/artifacts" --jq '.artifacts[] | select(.name=="strikers-macos-x86_64.tar.gz" and .expired==false)')
+          id=$(jq -er '.id' <<< "$info")
+          hash=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$info")
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > intel.tar.gz
+          printf '%s  intel.tar.gz\n' "$hash" | shasum -a 256 -c -
+          python3 -B tools/check_release.py macos-x86_64 intel.tar.gz
+          mkdir intel
+          tar -xzf intel.tar.gz -C intel strikers input-prompts licenses
+          shasum -a 256 intel/strikers
+      - name: Build Finder app with in-process Match Lab
+        run: python3 -B tools/mac_app/package.py intel dist/Strikers-Intel-Mac.zip
+      - name: Verify installed app, private controller storage, edited replay and sign-in
+        run: |
+          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Intel-Mac.zip
+          chain="$RUNNER_TEMP/lab-test.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$chain"
+          security unlock-keychain -p "$password" "$chain"
+          security default-keychain -s "$chain"
+          security list-keychains -d user -s "$chain"
+          python3 -B tools/mac_app/test_package.py dist/Strikers-Intel-Mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: smstrikers-port/dist/Strikers-Intel-Mac.zip
+          archive: false
+          if-no-files-found: error
+
   # A job-level if is evaluated before the matrix exists, so the platform is picked here.
   targets:
-    if: inputs.platform != 'switch'
+    if: inputs.platform != 'switch' && inputs.platform != 'macos-intel-app'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}

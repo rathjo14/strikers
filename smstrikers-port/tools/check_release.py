@@ -7,6 +7,13 @@ import zipfile
 
 
 def required(platform):
+    if platform == "macos-intel-app":
+        base = "Strikers.app/Contents/"
+        return {base + name for name in (
+            "MacOS/Strikers", "Info.plist", "Helpers/strikers", "Helpers/ffmpeg",
+            "Frameworks/libpython3.11.dylib", "Resources/lab/roots.crt",
+            "Resources/lab/mac_session.py", "Resources/lab/match_link.py",
+            "Resources/input-prompts/LICENSE-Kenney.txt", "Resources/licenses/LICENSE-BSD.TXT")}
     if platform == "switch":
         return {"switch/strikers/" + name for name in
                 ("strikers.nro", "strikers.ini.example", "licenses/NOTICE-NVK.md")}
@@ -35,6 +42,7 @@ def inspect(platform, entries):
         private = {"controllers.bin", "match-history", "match-stats", "profiles.sqlite3",
                    "strikers.ini", ".git", "strikers.log", "state.txt", "boot.dol"}
         if (private.intersection(parts) or parts[-1].startswith(".env") or
+                (platform == "macos-intel-app" and "matchlab" in parts) or
                 path.suffix.lower() in {".iso", ".gcm", ".gcz", ".ciso", ".rvz", ".wbfs",
                                         ".sqlite3", ".pem", ".p12", ".key", ".pass"}):
             raise ValueError("Private file in archive " + name)
