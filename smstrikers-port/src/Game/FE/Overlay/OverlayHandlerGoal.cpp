@@ -1,4 +1,7 @@
 #include "Game/OverlayHandlerGoal.h"
+#include "Game/ReplayChoreo.h"
+#include "port/match_link.h"
+#include <cstdio>
 #include "Game/FE/feHelpFuncs.h"
 #include "Game/FE/feFinder.h"
 #include "Game/FE/tlTextInstance.h"
@@ -394,23 +397,21 @@ void GoalOverlay::SetHighlightNumber(int highlight)
 
     MakeTextBoxReallyWide(*pText);
 
-    if (highlight == 0)
-    {
-        pText->SetStringId("HIGHLIGHTS1");
-        return;
-    }
-
-    BasicString<unsigned short, Detail::TempStringAllocator> unformatted(LookupLocHash(0xF3DDE99C));
-
-    BasicString<char, Detail::TempStringAllocator> highlightString(
-        LexicalCast<BasicString<char, Detail::TempStringAllocator>, int>(highlight + 1));
-    unsigned short highlightWideString[16];
-    nlStrToWcs(highlightString.c_str(), highlightWideString, 16);
-
-    BasicString<unsigned short, Detail::TempStringAllocator> formatted(
-        Format(unformatted, highlightWideString));
-
-    memcpy(mDescriptionBuffer, formatted.c_str(), sizeof(mDescriptionBuffer));
+    // Desktop fills the rest of this same strip with live controller prompts.
+    ReplayChoreo& reel = ReplayChoreo::Instance();
+    const int count = reel.NumHighlights();
+    if (!count || reel.mHighlightIndex < 0) return;
+    const bool save = reel.mHighlights[reel.mHighlightIndex].mSideOfInterest == ReplayChoreo::HIGHLIGHT_QUALITY_SAVE;
+    char line[128];
+#if defined(PORT_USE_AURORA) && !defined(__SWITCH__)
+    PortLabHighlightLabel(pText);
+    const char* controls = "";
+#else
+    const char* controls = "A: NEXT   B: BACK   START: CONTINUE";
+#endif
+    std::snprintf(line, sizeof line, "%d/%d  %s     %s",
+        highlight+1, count, save ? "SAVE" : "GOAL", controls);
+    nlStrToWcs(line, mDescriptionBuffer, 128);
     pText->SetString(mDescriptionBuffer);
 }
 

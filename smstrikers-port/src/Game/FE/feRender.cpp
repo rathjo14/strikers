@@ -1,4 +1,5 @@
 #include "port/prompts.h"
+#include "port/match_link.h"
 #include "Game/FE/feRender.h"
 #include "NL/glx/glxTexture.h"   // PORT: glx_GetTex
 #include <stdlib.h>              // PORT: getenv, for the probes
@@ -372,6 +373,7 @@ void FERender::RenderTextInstance(TLTextInstance* textInstance)
     nlMatrix4 combinedMatrix;
 
     m_pMatrixStack->GetTop(combinedMatrix);
+    PortLabHighlightPosition(textInstance, combinedMatrix.m41, combinedMatrix.m42, s_currentAssetColour.c[3]);
 
     nlMultMatrices(combinedMatrix, combinedMatrix, m_pRenderScene->GetCameraMatrix());
 

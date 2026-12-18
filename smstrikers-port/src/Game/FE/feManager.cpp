@@ -1,4 +1,5 @@
 #include "Game/FE/feManager.h"
+#include <cstring>
 
 #include "Game/Camera/CameraMan.h"
 #include "Game/Camera/animcam.h"
@@ -78,7 +79,9 @@ void FrontEnd::UpdateForGame(float fDeltaT)
     }
 
     // PORT: online, Start opens the online panel unless it paused through the tick input.
-    if (!m_bInPauseMenuState && m_pauseDelay <= 0.0f && !PortSimOnline())
+    // Start continues from the post-match reel. Do not also enter the pause menu.
+    if (!m_bInPauseMenuState && m_pauseDelay <= 0.0f && !PortSimOnline() &&
+        std::strcmp(Presentation::Instance().mCurrentFunction, "PlayHighlight") != 0)
     {
         nlTaskManager* taskManager = nlTaskManager::m_pInstance;
         if (taskManager->m_CurrState != 1 && taskManager->m_PendingState == taskManager->m_CurrState)

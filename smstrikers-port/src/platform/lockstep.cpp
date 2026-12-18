@@ -790,6 +790,17 @@ extern "C" int PortSimPauseSlot(void)
     return s_barrier == PORT_BARRIER_PAUSE && !s_released ? s_pauseSlot : -1;
 }
 
+extern "C" int PortSimPauseStatus(int remaining[2])
+{
+    // The remote peer marks its presentation done immediately, but still waits for resume.
+    const int slot = PortSimPauseSlot();
+    if (slot < 0 || !s_reached)
+        return -1;
+    remaining[0] = s_pausesLeft[0];
+    remaining[1] = s_pausesLeft[1];
+    return slot;
+}
+
 // Online, a freeze holds once every replay before it has run; until then a replay can undo it.
 bool freeze_confirmed(void) { return !s_online || PortOnlineSettledTick() >= s_freeze; }
 

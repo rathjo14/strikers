@@ -7,6 +7,7 @@ from functools import lru_cache
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -17,12 +18,13 @@ from urllib import request, error
 import webbrowser
 
 from match_history import history_folder, read_game
+from match_video import Recorder
 
 SITE = "https://strikers-match-lab.firebaseapp.com/"
 ENDPOINT = "https://us-central1-strikers-match-lab.cloudfunctions.net/controller_link"
 
 
-class Rejected(Exception):
+class Rejected(RuntimeError):
     """Permanent refusal. Never retry a different identity on the same result."""
 
 
@@ -47,7 +49,7 @@ def call(action, **fields):
         handlers = [NoRedirect]
         if sys.platform == "darwin":
             handlers.append(mac_https())
-        with request.build_opener(*handlers).open(req, timeout=7) as r:
+        with request.build_opener(*handlers).open(req, timeout=45 if action=="film" else 7) as r:
             return json.load(r)["result"]
     except error.HTTPError as ex:
         # A gateway error (including an HTML 403) must not discard an offline game.
@@ -175,9 +177,31 @@ def result(path, snapshots):
     return game
 
 
+def badge_receipt(game, response):
+    """Only this upload's local controller numbers and display text enter the game."""
+    if not response.get("saved"):
+        return b"local\n"
+    awards = response.get("awards")
+    if not isinstance(awards, list) or len(awards) > 320:
+        return b"saved\n"  # Older server or a deferred badge refresh.
+    pads = {p["pad"] for p in game["pads"]}
+    lines = ["confirmed"]
+    for item in awards:
+        if not isinstance(item, dict):
+            return b"saved\n"
+        pad, key, title = (item.get(field) for field in ("pad", "key", "title"))
+        if (type(pad) is not int or pad not in pads or not isinstance(key, str)
+                or not re.fullmatch("[a-z]{1,24}", key)
+                or not isinstance(title, str) or not re.fullmatch("[ -~]{1,72}", title)):
+            return b"saved\n"
+        lines.append(f"{pad} {key} {title}")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
 class Companion:
     def __init__(self, folder, ipc):
         self.folder, self.ipc = folder, ipc
+        self.recorder = None
         self.vault = folder / "controllers.bin"
         # Linux packaging uses a session-only helper. Never persist grants unencrypted.
         self.session_only = sys.platform.startswith("linux")
@@ -309,9 +333,18 @@ class Companion:
     def flush(self):
         for match_id, game in list(self.queue.items()):
             try:
-                if not call("submit", game=game).get("saved"):
+                video = self.recorder and "detail" in game and self.recorder.available(match_id)
+                response = call("submit", game=game, **({"cinema":2} if video else {}))
+                if not response.get("saved"):
                     return
                 self.note = "Match saved to Match Lab."
+                if video and isinstance(response.get("clips"),list):
+                    source = "online:"+game["online"]["match"] if "online" in game else "grudge:"+match_id
+                    ref = hashlib.sha256(source.encode("ascii")).hexdigest()
+                    keys = {p["pad"]:p["key"] for p in game["pads"]}
+                    jobs = [(keys[j["pad"]],j) for j in response["clips"] if j.get("pad") in keys]
+                    saves = [dict(start=e[0]-800,end=e[0]+150) for e in game["detail"][1] if e[1] in (6,8)]
+                    self.recorder.pending.put((match_id,ref,jobs,saves))
             except Rejected as ex:
                 if ex.args == ("INVALID_ARGUMENT",) and "detail" in game:
                     # Oversized or unsupported recording. Preserve the result.
@@ -320,10 +353,55 @@ class Companion:
                     continue
                 self.note = ("Conflicting match result. Saved locally only." if ex.args == ("ALREADY_EXISTS",)
                              else "Local only. Check links and use one account per pad.")
+                response = {}
+            if re.fullmatch(r"[0-9]{9,11}-[0-9]{1,22}", match_id):
+                try:
+                    write(self.ipc / f"awards-{match_id}.txt", badge_receipt(game, response))
+                except OSError:
+                    pass  # A missing display must never resubmit a completed game.
             del self.queue[match_id]
             self.save()
             self.publish()
             print(self.note, flush=True)
+
+    def favorite(self):
+        path = self.ipc / "favorite.txt"
+        if not path.exists():
+            return
+        status = "failed"
+        ticket = "0"
+        try:
+            ticket, mid, pad, timecode, kind = path.read_text("ascii").split()
+            if not re.fullmatch(r"[0-9]{9,11}-[0-9]{1,22}", mid) or kind not in ("6","8"):
+                raise ValueError
+            # Only a linked player who was on the pitch at kickoff can save this reel.
+            recording = self.folder / (mid + ".txt")
+            if not recording.exists() or mid in self.queue:
+                if time.time() - path.stat().st_mtime < 8:
+                    return  # wait for the final report and normal upload
+                raise ValueError
+            game = result(recording, self.snapshots)
+            key = self.players.get(pad, {}).get("key")
+            if not game or not key or not any(p["pad"]==int(pad) and p["key"]==key for p in game["pads"]):
+                status = "guest"
+            else:
+                events = game["detail"][1]
+                # Reel locks can lag the goal/save. Use the actual event clock in Match Lab.
+                times = [e[0] for e in events if e[1]==int(kind) and abs(e[0]-int(timecode))<=200]
+                if times:
+                    t = min(times, key=lambda x:abs(x-int(timecode)))
+                    source = "online:"+game["online"]["match"] if "online" in game else "grudge:"+mid
+                    ref = hashlib.sha256(source.encode("ascii")).hexdigest()
+                    video = self.recorder and self.recorder.available(mid)
+                    response = call("favorite", key=key, id=ref, t=t, **({"cinema":2} if video else {}))
+                    if response.get("saved"):
+                        status = "saved"
+                        if video and response.get("job"):
+                            self.recorder.pending.put((mid,ref,[(key,response["job"])],None))
+        except (Rejected, ValueError, OSError, KeyError, IndexError, TypeError):
+            pass
+        path.unlink(missing_ok=True)
+        write(self.ipc / "favorite-result.txt", f"{ticket} {status}\n".encode("ascii"))
 
     def room_status(self, status):
         write(self.ipc / "invite.txt", (self.room["ticket"] + " " + status + "\n").encode("ascii"))
@@ -470,6 +548,7 @@ class Companion:
         if now >= self.retry:
             self.retry = now + 15
             self.flush()
+        self.favorite()
         if now >= self.check:
             self.check = now + 300
             for pad, p in list(self.players.items()):
@@ -482,6 +561,11 @@ class Companion:
         return child.returncode
 
     def monitor(self, running):
+        with Recorder(self.ipc, self.folder, call) as recorder:
+            self.recorder = recorder if recorder.exe else None
+            self.monitor_game(running)
+
+    def monitor_game(self, running):
         scan_at = 0
         while running():
             if time.monotonic() >= scan_at:
@@ -545,21 +629,64 @@ def game_session(pid, ipc):
         try:
             yield running
         finally:
+            for receipt in ipc.glob("awards-*.txt"):
+                receipt.unlink(missing_ok=True)
             for name in ("state.txt", "state.tmp", "command.txt", "room.txt", "room.tmp", "invite.txt", "invite.tmp",
-                         "directory.txt", "directory.tmp", "activity.txt", "activity.tmp"):
+                         "directory.txt", "directory.tmp", "activity.txt", "activity.tmp",
+                         "favorite.txt", "favorite.tmp", "favorite-result.txt", "favorite-result.tmp"):
                 (ipc / name).unlink(missing_ok=True)
             ipc.rmdir()
+
+
+def self_test():
+    # The packaged Windows helper has no console. On Mac, print before every
+    # potentially blocking step so a stalled test can be diagnosed in Terminal.
+    def report(message):
+        if sys.stdout is not None:
+            print("Match Lab:", message, flush=True)
+
+    if sys.platform == "darwin":
+        report("Loading the local certificate bundle...")
+        mac_https()
+    report("Generating a test QR code...")
+    size, bits = matrix(make_url("ab" * 32, 4, 1797379912))
+    if not (0 < size < 100 and len(bits) == size**2):
+        report("QR code test failed.")
+        return 1
+    report("Checking login Keychain and encryption..." if sys.platform == "darwin"
+           else "Checking encrypted storage...")
+    if protect(protect(b"test"), True) != b"test":
+        report("Encrypted storage test failed.")
+        return 1
+    if getattr(sys, "frozen", False) and os.environ.get("STRIKERS_MATCH_VIDEO") != "0":
+        report("Checking the bundled replay encoder...")
+        import match_video
+        exe = match_video.encoder()
+        if not exe or not Path(exe).resolve().is_relative_to(Path(sys._MEIPASS).resolve()):
+            report("Bundled replay encoder missing.")
+            return 1
+        film = match_video.Buffer(exe)
+        try:
+            pixels = bytes(match_video.STRIDE-64)
+            for frame in range(50):
+                film.process.stdin.write(pixels)
+                film.times.append(frame*4)
+        finally:
+            complete = film.finish()
+        cuts = [dict(start=t-32,t=t,end=t+32) for t in (40,156)]
+        movie = film.edit(exe,cuts) if complete else None
+        if not movie or len(movie["markers"]) != 2:
+            report("Could not assemble an edited clip.")
+            return 1
+    report("Offline self-test passed.")
+    return 0
 
 
 def main():
     if sys.platform != "win32":
         os.umask(0o077)
     if sys.argv[1:] == ["--self-test"]:
-        if sys.platform == "darwin":
-            mac_https()
-        size, bits = matrix(make_url("ab" * 32, 4, 1797379912))
-        return int(not (0 < size < 100 and len(bits) == size**2
-                        and protect(protect(b"test"), True) == b"test"))
+        return self_test()
     if getattr(sys, "frozen", False) and len(sys.argv) == 1:
         return 0
     parser = argparse.ArgumentParser(description=__doc__)

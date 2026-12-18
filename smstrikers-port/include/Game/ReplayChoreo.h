@@ -58,6 +58,7 @@ public:
         int mReplayPad;                 // offset 0x8, size 0x4
         GoalScoredData mGoalScoredData; // offset 0xC, size 0x24
         int mSavedReplayPad;            // offset 0x30, size 0x4
+        int labTime = -1; // play time in hundredths, independent of the replay manager clock
     }; // total size: 0x34
 
     ReplayChoreo();
@@ -69,7 +70,7 @@ public:
     static void EventHandler(Event* event, void* userData) { ((ReplayChoreo*)userData)->EventHandler(event); }
     void Reset();
     BasicString<char, Detail::TempStringAllocator> CalcAutoReplayScriptName(ReplayType rt) const;
-    void StartAutoReplay(ReplayType rt);
+    void StartAutoReplay(ReplayType rt, int direction = 1);
     void FlushHighlights();
     void Update(float deltaT);
     void SetCamera(ReplayCameraPosition position);

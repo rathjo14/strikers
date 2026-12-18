@@ -2,6 +2,7 @@
 #include "NL/nlConfig.h"
 #include "NL/nlLexicalCast.h"
 #include <cstdio> // PORT: fprintf
+#include <cstdlib>
 
 SlotPool<Replay::Frame> Replay::Frame::mSlotPool(0x400, 0x80);
 
@@ -409,6 +410,8 @@ bool Replay::LockReel(float numSeconds, int idx, int quality)
 
     if (size <= (int)(1.2f * (float)(mMemorySize / 4)))
     {
+        if (std::getenv("STRIKERS_LOG_NIS"))
+            std::fprintf(stderr, "[reel] locked slot=%d bytes=%d\n", idx, size);
         mReels[idx].mAge = quality;
         {
             Frame* frame = mReels[0].mBegin;

@@ -8,6 +8,7 @@
 #include "NL/nlFormat.h"
 #include "NL/nlTask.h"
 #include "port/lockstep.h"
+#include "port/match_report.h"
 
 struct GoalScoredDataExt
 {
@@ -292,7 +293,7 @@ BasicString<char, Detail::TempStringAllocator> ReplayChoreo::CalcAutoReplayScrip
 /**
  * Offset/Address/Size: 0x428 | 0x80127A94 | size: 0x270
  */
-void ReplayChoreo::StartAutoReplay(ReplayType rt)
+void ReplayChoreo::StartAutoReplay(ReplayType rt, int direction)
 {
     mReplayManager = ReplayManager::Instance();
     mReplay = mReplayManager->mReplay;
@@ -308,19 +309,27 @@ void ReplayChoreo::StartAutoReplay(ReplayType rt)
 
     if (rt == REPLAY_TYPE_HIGHLIGHT)
     {
-        int reelIdx = NumHighlights();
-
-        mNumHighlights = mNumHighlights - 1;
-        if (mNumHighlights < 0)
+        // The recorder may have dropped a reel to make space for later goals.
+        // Use the same compact ordering for the on-screen counter and the controls.
+        int reels[3], count = 0, current = -1;
+        for (int i = 0; i < 3; ++i)
         {
-            mNumHighlights = reelIdx - 1;
+            if (!mReplay->IsReelValid(i + 1)) continue;
+            if (i == mHighlightIndex) current = count;
+            reels[count++] = i;
         }
-
-        do
-        {
-            mHighlightIndex = mHighlightIndex + 1;
-            mHighlightIndex = mHighlightIndex % 3;
-        } while (!mReplay->IsReelValid(mHighlightIndex + 1));
+        if (!count)
+            return;
+        // A manual cut may interrupt a timed camera instruction.
+        mRunningFor = false;
+        mRunForTimeLeft = 0;
+        mCamera.mFrozen = false;
+        mCamera.mNoDampenForOneUpdate = true;
+        mNumHighlights = current < 0 ? 0 : (current + direction + count) % count;
+        mHighlightIndex = reels[mNumHighlights];
+        if (getenv("STRIKERS_LOG_NIS"))
+            OSReport("[reel] play %d/%d slot=%d time=%d\n", mNumHighlights + 1, count,
+                     mHighlightIndex, mHighlights[mHighlightIndex].labTime);
 
         mReplay->PlayReel(mHighlightIndex + 1);
         mCamera.SetSideOfInterest(mHighlights[mHighlightIndex].mReplayPad);
@@ -548,6 +557,7 @@ void ReplayChoreo::SaveHighlight(ReplayChoreo::HighlightQuality quality)
             Highlight& h = mHighlights[idx];
             h.mSideOfInterest = quality;
             h.mTime = mReplayManager->mTime;
+            h.labTime = PortMatchHighlightTime();
             h.mGoalScoredData = mGoalScoredData;
             h.mSavedReplayPad = mReplayPad;
             h.mReplayPad = mCamera.mSideOfInterest;

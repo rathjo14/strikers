@@ -2014,6 +2014,7 @@ void cFielder::DoClearBall()
 
     g_pBall->ShootRelease(v3ClearBallVelocity,
         nlRandom(2, &nlDefaultSeed) != 0 ? SPINTYPE_FORWARD : SPINTYPE_BACK);
+    PortMatchReportClearance(this);
     SetNoPickUpTime(0.2f);
 
     Audio::SoundAttributes sndAtr;

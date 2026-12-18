@@ -1995,6 +1995,11 @@ Das Spiel verwendet jetzt diesen Ordner. Das Disc-Abbild kann verschoben oder ge
         <translation>Zurück zum Raum</translation>
     </message>
     <message>
+        <source>Waiting for highlights to finish</source>
+        <extracomment>T_WATCHING_HIGHLIGHTS; printf arguments: none. Keep their order. Native game names come from the disc.</extracomment>
+        <translation>Warten auf das Ende der Highlights</translation>
+    </message>
+    <message>
         <source>%d s to vote</source>
         <extracomment>T_VOTE_SECONDS; printf arguments: d. Keep their order. Native game names come from the disc.</extracomment>
         <translation>%d s zum Abstimmen</translation>
@@ -2213,6 +2218,11 @@ Das Spiel verwendet jetzt diesen Ordner. Das Disc-Abbild kann verschoben oder ge
         <source>%s paused the match</source>
         <extracomment>T_PAUSED_BY; printf arguments: s. Keep their order. Native game names come from the disc.</extracomment>
         <translation>%s hat das Spiel pausiert</translation>
+    </message>
+    <message>
+        <source>Pauses left    %s %d   |   %s %d</source>
+        <extracomment>T_PAUSES_LEFT; printf arguments: sdsd. Keep their order. Native game names come from the disc.</extracomment>
+        <translation>Pausen übrig    %s %d   |   %s %d</translation>
     </message>
     <message>
         <source>Allow pausing (3 per side)</source>

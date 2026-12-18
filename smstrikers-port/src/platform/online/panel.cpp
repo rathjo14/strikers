@@ -2285,10 +2285,21 @@ const char* problem_line(const OnlineState& st)
     }
 }
 
+void draw_pause_counts(const OnlineMatchDesc& d, const int remaining[2])
+{
+    const bool mirror = d.team[0] == d.team[1];
+    ImGui::TextColored(kGold, text(T_PAUSES_LEFT),
+                       mirror ? side_name(0) : captain_name(d.team[0]), remaining[0],
+                       mirror ? side_name(1) : captain_name(d.team[1]), remaining[1]);
+}
+
 void draw_match(const OnlineState& st)
 {
     begin_screen("##online.match", text(T_IN_MATCH), nullptr);
     muted_text(summary(st.desc));
+    int remaining[2];
+    if (PortSimPauseStatus(remaining) >= 0)
+        draw_pause_counts(st.desc, remaining);
     muted_text(stats_line(st));
     if (const char* line = problem_line(st))
     {
@@ -2329,7 +2340,7 @@ void draw_post(const OnlineState& st)
 {
     const char* left = st.voteSeconds > 0.0f
                            ? format(text(T_VOTE_SECONDS), (int)std::ceil(st.voteSeconds))
-                           : nullptr;
+                           : text(T_WATCHING_HIGHLIGHTS);
     begin_screen("##online.post", text(T_FULL_TIME), left);
     muted_text(summary(st.desc));
     const OnlineMachine* me = self_machine(st);
@@ -2593,17 +2604,23 @@ void draw_match_status(const OnlineState& st)
         }
         ImGui::End();
     }
-    // A player on another machine has the pause menu.
-    const int paused = PortSimPauseSlot();
-    if (paused >= 0 && PortOnlineSlotLocalPort(paused) < 0)
+    int remaining[2];
+    const int paused = PortSimPauseStatus(remaining);
+    if (paused >= 0)
     {
-        if (begin_overlay("##online.paused",
-                          ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f),
-                          ImVec2(0.5f, 0.5f)))
+        // Keep the local player's native pause menu clear.
+        const bool local = PortOnlineSlotLocalPort(paused) >= 0;
+        const float y = local ? p * 0.5f : io.DisplaySize.y * 0.4f;
+        if (begin_overlay("##online.paused", ImVec2(io.DisplaySize.x * 0.5f, y),
+                          ImVec2(0.5f, local ? 0.0f : 0.5f)))
         {
-            ImGui::PushFont(s_fonts->head);
-            ImGui::TextUnformatted(format(text(T_PAUSED_BY), PortOnlineSlotName(paused)));
-            ImGui::PopFont();
+            if (!local)
+            {
+                ImGui::PushFont(s_fonts->head);
+                ImGui::TextUnformatted(format(text(T_PAUSED_BY), PortOnlineSlotName(paused)));
+                ImGui::PopFont();
+            }
+            draw_pause_counts(st.desc, remaining);
         }
         ImGui::End();
     }
@@ -2727,7 +2744,7 @@ void follow_session(const OnlineState& st)
             set_open(true);
             break;
         case ONLINE_PHASE_MATCH:      set_open(false); break;
-        case ONLINE_PHASE_POST_MATCH:
+        case ONLINE_PHASE_POST_MATCH: set_open(st.reelDone != 0); break;
         case ONLINE_PHASE_ERROR:      set_open(true); break;
         default:                      break;
         }
@@ -2862,6 +2879,12 @@ extern "C" void PortOnlinePanelPrepare(void)
     upload(pixels, w, h);
 }
 
+extern "C" ImFont* PortPanelBodyFont()
+{
+    update_fonts();
+    return s_fonts ? s_fonts->body : ImGui::GetFont();
+}
+
 extern "C" void PortOnlinePanelDraw(void)
 {
     if (ImGui::GetCurrentContext() == nullptr)
@@ -2909,10 +2932,12 @@ extern "C" void PortOnlinePanelDraw(void)
     }
     s_startPressed = false;
     // The full-time vote keeps the panel open, so no vote is cast from the game's menu behind it.
-    const bool voting = st.phase == ONLINE_PHASE_POST_MATCH;
+    const bool voting = st.phase == ONLINE_PHASE_POST_MATCH && st.reelDone;
     if (s_toggleRequest)
     {
         s_toggleRequest = false;
+        if (st.phase == ONLINE_PHASE_POST_MATCH && !voting)
+            PortOnlineFinishReel();
         if (!s_open)
             set_open(true);
         else if (!s_focused)

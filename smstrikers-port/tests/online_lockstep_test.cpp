@@ -1351,6 +1351,43 @@ void TestRematchLeaver()
     CHECK(a->State().machineCount == 2);
 }
 
+// Finishing one reel leaves the other player in control, with a bounded idle wait.
+void TestReel()
+{
+    World w(26);
+    QuietNet(w);
+    Identity id = TestIdentity();
+    Machine* a = w.Add(0x0A000001, 0, 60, 1, id, "reel");
+    Machine* b = w.Add(0x0A000002, 0, 60, 1, id, "reel");
+    for (Machine* m : { a, b })
+    {
+        m->game.matchTicks = 300;
+        m->game.goalOdds = 0;
+    }
+    CHECK(Connect(w, a, b));
+    CHECK(StartMatch(w, a, { b }));
+    auto ended = [&] { return a->State().phase == ONLINE_PHASE_POST_MATCH &&
+                              b->State().phase == ONLINE_PHASE_POST_MATCH; };
+    CHECK(w.RunUntil(ended, 60));
+    b->session.FinishReel();
+    w.RunFor(0.5);
+    CHECK(b->State().reelDone && !a->State().reelDone);
+    w.RunFor(65);
+    CHECK(ended() && a->State().voteSeconds == 0 && b->State().voteSeconds == 0);
+    a->session.FinishReel();
+    CHECK(w.RunUntil([&] { return b->State().voteSeconds > 0; }, 2));
+    CHECK(a->State().voteSeconds > 57 && b->State().voteSeconds > 57);
+    CHECK(a->session.Vote(-1, ONLINE_VOTE_REMATCH));
+    CHECK(b->session.Vote(-1, ONLINE_VOTE_REMATCH));
+    CHECK(w.RunUntil([&] { return !ended(); }, 5));
+    CHECK(w.RunUntil(ended, 60));
+    CHECK(!a->State().reelDone && !b->State().reelDone);
+    CHECK(a->State().voteSeconds == 0 && b->State().voteSeconds == 0);
+    a->session.FinishReel();
+    CHECK(w.RunUntil([&] { return a->State().voteSeconds > 0; }, 122));
+    CHECK(w.RunUntil([&] { return a->State().phase == ONLINE_PHASE_ROOM; }, 62));
+}
+
 // The guest's match ends first and it votes before the host's has ended.
 void TestEarlyVote()
 {
@@ -2240,6 +2277,7 @@ int main()
     run("unacked", TestUnacknowledged);
     run("rematch-leaver", TestRematchLeaver);
     run("early-vote", TestEarlyVote);
+    run("reel", TestReel);
     run("barrier-presses", TestBarrierPresses);
     run("welcome-elsewhere", TestWelcomeFromElsewhere);
     run("public-address", TestPublicAddress);

@@ -15,6 +15,26 @@ import match_link as m
 
 
 class ResponseTests(unittest.TestCase):
+    def test_self_test_reports_last_step_before_keychain_wait(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(sys, "stdout", output), \
+                mock.patch.object(m, "mac_https"), mock.patch.object(m, "matrix", return_value=(1, "1")), \
+                mock.patch.object(m, "protect", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                m.self_test()
+        self.assertIn("Keychain", output.getvalue().splitlines()[-1])
+        self.assertNotIn("passed", output.getvalue())
+
+    def test_self_test_without_console(self):
+        with mock.patch.object(sys, "stdout", None), mock.patch.object(m, "mac_https"), \
+                mock.patch.object(m, "matrix", return_value=(1, "1")) as qr, \
+                mock.patch.object(m, "protect", return_value=b"test") as protect:
+            self.assertEqual(m.self_test(), 0)
+            protect.reset_mock()
+            qr.return_value = (0, "")
+            self.assertEqual(m.self_test(), 1)
+            protect.assert_not_called()
+
     def test_pairing_opens_on_firebase_auth_domain(self):
         key = "fe" * 32
         url = m.make_url(key, 3, 123)
@@ -137,6 +157,62 @@ class LinkTests(unittest.TestCase):
         path = self.root / f"{stamp}-111.{suffix}"
         path.write_text(text.replace("pad3=-1", f"pad3=-1 lab={roster}"))
         return path
+
+    def test_reel_favorite_uses_play_time_and_kickoff_player(self):
+        self.link(1)
+        self.api.reset_mock()
+        self.api.return_value = {"saved": True}
+        path = self.record(1797336000, self.app.roster)
+        request = self.ipc/"favorite.txt"
+        request.write_text(f"7 {path.stem} 1 120 8\n")
+        self.app.favorite()
+        self.api.assert_called_once_with("favorite", key="1"*64, t=20,
+            id=m.hashlib.sha256(("grudge:"+path.stem).encode()).hexdigest())
+        self.assertEqual((self.ipc/"favorite-result.txt").read_text().strip(),"7 saved")
+        self.api.reset_mock()
+        for pad,t,kind in [(2,120,8),(1,120,6),(1,1000,8)]:
+            request.write_text(f"8 {path.stem} {pad} {t} {kind}\n")
+            self.app.favorite()
+            self.api.assert_not_called()
+
+    def test_only_requested_cuts_are_queued_and_y_can_follow_later(self):
+        self.link(1)
+        self.link(2)
+        path = self.record(1797336000,self.app.roster)
+        self.app.scan()
+        recorder = self.app.recorder = mock.Mock()
+        recorder.available.return_value = True
+        job = dict(pad=2,clip="oops",cuts=[dict(t=20,start=0,end=170)])
+        self.api.return_value = dict(saved=True,clips=[job])
+        self.app.flush()
+        ref = m.hashlib.sha256(("grudge:"+path.stem).encode()).hexdigest()
+        mid,match,jobs,options = recorder.pending.put.call_args[0][0]
+        self.assertEqual((mid,match,jobs),(path.stem,ref,[("2"*64,job)]))
+        self.assertTrue(options)
+        (self.ipc/"favorite.txt").write_text(f"7 {mid} 1 120 8\n")
+        favorite = dict(clip="y20",cuts=[dict(t=20,start=0,end=170)])
+        self.api.return_value = dict(saved=True,job=favorite)
+        self.app.favorite()
+        recorder.pending.put.assert_called_with((mid,ref,[("1"*64,favorite)],None))
+
+    def test_badges_are_private_to_the_completed_match(self):
+        self.link(1)
+        path = self.record(1797336000, self.app.roster)
+        self.app.scan()
+        game = self.app.queue[path.stem]
+        receipt = self.ipc / f"awards-{path.stem}.txt"
+        self.api.return_value = {"saved":False}
+        self.app.flush()
+        self.assertFalse(receipt.exists())
+        award = dict(pad=1, key="muda", title="7 Page Muda")
+        self.api.return_value = dict(saved=True, awards=[award])
+        self.app.flush()
+        self.assertEqual(receipt.read_bytes(), b"confirmed\n1 muda 7 Page Muda\n")
+        for item in (dict(award,pad=2),dict(award,title="bad\nline"),None):
+            self.assertEqual(m.badge_receipt(game,dict(saved=True,awards=[item])), b"saved\n")
+        self.assertEqual(m.badge_receipt(game,dict(saved=True)),b"saved\n")
+        self.assertEqual(m.badge_receipt(game,dict(saved=True,awards=[])),b"confirmed\n")
+        self.assertEqual(m.badge_receipt(game,{}),b"local\n")
 
     def test_online_only_uses_confirmed_local_slots(self):
         self.link(1)

@@ -1,5 +1,6 @@
 #include <aurora/aurora.h>
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -267,6 +268,44 @@ void record(uint64_t ns) {
 // Aurora is already using. A blit from another encoder trips Metal's "A command
 // encoder is already encoding to this command buffer".
 namespace capture {
+// One outstanding game-only image. Never wait on a busy GPU for Match Lab.
+using Sink = void (*)(const char*, unsigned, const uint8_t*, unsigned, unsigned, unsigned, bool);
+struct Movie {
+  std::string id;
+  unsigned time = 0;
+  Sink sink = nullptr;
+};
+Movie next;
+std::atomic<bool> busy{false};
+void movie(const wgpu::CommandEncoder& encoder, const Movie& request,
+           std::vector<gfx::AfterSubmitCallback>& submitted) {
+  if (!request.sink || busy.load()) return;
+  const auto& src = webgpu::present_source();
+  if (!src.texture || !src.size.width || !src.size.height || src.size.width > 4096 || src.size.height > 4096) return;
+  const auto w = src.size.width, h = src.size.height, pitch = (w*4 + 255u) & ~255u;
+  const bool bgra = src.format == wgpu::TextureFormat::BGRA8Unorm || src.format == wgpu::TextureFormat::BGRA8UnormSrgb;
+  if (!bgra && src.format != wgpu::TextureFormat::RGBA8Unorm && src.format != wgpu::TextureFormat::RGBA8UnormSrgb) return;
+  const wgpu::BufferDescriptor desc{.label="Match Lab frame", .usage=wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+                                    .size=uint64_t(pitch)*h};
+  auto buf = webgpu::g_device.CreateBuffer(&desc);
+  if (!buf) return;
+  const wgpu::TexelCopyTextureInfo from{.texture=src.texture};
+  const wgpu::TexelCopyBufferInfo to{.layout={.bytesPerRow=pitch,.rowsPerImage=h},.buffer=buf};
+  const wgpu::Extent3D size{w,h,1};
+  encoder.CopyTextureToBuffer(&from,&to,&size);
+  busy.store(true);
+  submitted.emplace_back([=]() {
+    buf.MapAsync(wgpu::MapMode::Read,0,size_t(pitch)*h,wgpu::CallbackMode::AllowSpontaneous,
+      [=](wgpu::MapAsyncStatus status,wgpu::StringView) {
+        if (status == wgpu::MapAsyncStatus::Success) {
+          const auto* pixels = static_cast<const uint8_t*>(buf.GetConstMappedRange(0,size_t(pitch)*h));
+          if (pixels) request.sink(request.id.c_str(),request.time,pixels,w,h,pitch,bgra);
+          buf.Unmap();
+        }
+        busy.store(false);
+      });
+  });
+}
 std::string g_path;
 bool g_pending = false;
 
@@ -423,7 +462,9 @@ void end_frame() noexcept {
   }
 #endif
 
-  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
+  auto movie = std::move(capture::next);
+  capture::next = {};
+  gfx::end_frame([movie = std::move(movie), rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
                   imguiDrawData = std::move(imguiDrawData)](
                      wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks) {
     wgpu::Texture currentTexture;
@@ -506,6 +547,7 @@ void end_frame() noexcept {
       Log.info("Skipping present; window not presentable");
     }
     capture::record(encoder);   // smstrikers-port
+    capture::movie(encoder,movie,afterSubmitCallbacks);
     webgpu::gpu_prof::frame_end(encoder);
     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
     const auto buffer = encoder.Finish(&cmdBufDescriptor);
@@ -635,6 +677,9 @@ void aurora_capture_frame(const char* path) {
     aurora::capture::g_path = path;
     aurora::capture::g_pending = true;
   }
+}
+extern "C" void aurora_match_frame(const char* id, unsigned time, aurora::capture::Sink sink) {
+  aurora::capture::next = {id,time,sink};
 }
 const AuroraEvent* aurora_update() { return aurora::update(); }
 void aurora_pump_pad_events(void (*seen)(const SDL_Event*)) { aurora::window::pump_pad_events(seen); } // smstrikers-port

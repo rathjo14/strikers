@@ -94,14 +94,153 @@ void key(int code)
     }
 }
 
+// One companion request at a time. A late response belongs to its original
+// clip and controller, even if the reel has moved on to another highlight.
+struct ReelClip {
+    int time;
+    bool isSave;
+    bool operator==(const ReelClip& other) const {
+        return time == other.time && isSave == other.isSave;
+    }
+};
+struct ReelFavorite {
+    ReelClip clip;
+    int pad;
+    Uint64 confirmed;
+};
+struct ReelState {
+    char match[80];
+    ReelClip current;
+    ReelFavorite pending, saved[12]; // Three retained highlights, four controllers.
+    int count;
+    bool linked;
+    Uint64 ticket, deadline, nextCheck, noteUntil;
+    const char* note;
+
+    void message(const char* text) {
+        note = text;
+        noteUntil = SDL_GetTicks() + 3600;
+    }
+
+    Uint64 confirmed(int pad = -1) const {
+        for (int i = count - 1; i >= 0; --i)
+            if (saved[i].clip == current && (pad < 0 || saved[i].pad == pad))
+                return saved[i].confirmed;
+        return 0;
+    }
+};
+ReelState reel;
+bool reelVisible;
+const void* reelLabel;
+float labelX, labelY, labelAlpha;
+
+void pollFavorite(Uint64 now)
+{
+    if (!reel.ticket || now < reel.nextCheck) return;
+    reel.nextCheck = now + 100;
+    if (folder())
+    {
+        char path[1300], result[24];
+        unsigned long long ticket;
+        std::snprintf(path, sizeof path, "%s/favorite-result.txt", folder());
+        if (FILE* f = std::fopen(path,"rb"))
+        {
+            if (std::fscanf(f,"%llu %23s",&ticket,result)==2 && ticket==reel.ticket)
+            {
+                if (!std::strcmp(result,"saved"))
+                {
+                    reel.pending.confirmed = now;
+                    if (reel.count < 12) reel.saved[reel.count++] = reel.pending;
+                    if (!(reel.current == reel.pending.clip)) reel.message("Previous highlight saved.");
+                }
+                else reel.message(!std::strcmp(result,"guest") ? "Use a controller linked before kickoff."
+                                  : "Save failed. Try again or save from Match Lab.");
+                reel.ticket = 0;
+            }
+            std::fclose(f);
+        }
+    }
+    if (reel.ticket && now >= reel.deadline)
+    {
+        reel.ticket = 0;
+        reel.message("Save unconfirmed. Check Match Lab or try again.");
+    }
+}
+
+void reelHint()
+{
+    const Uint64 now = SDL_GetTicks();
+    pollFavorite(now);
+    const bool saving = reel.ticket && reel.current == reel.pending.clip;
+    const Uint64 saved = saving ? 0 : reel.confirmed();
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    if (labelAlpha < .5f) return;
+    ImFont* font = PortPanelBodyFont();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    // The FE timeline slides the description in with the scoreboard. Its origin
+    // is at the left of the clip number in the game's 480-unit coordinate space.
+    const float unit = std::fmin(screen.x / (480.f*PortTargetAspect()), screen.y / 480.f);
+    if (unit <= 0) return;
+    const float scale = unit * (480.f / 540.f);
+    const float center = screen.x * .5f + (labelX + 286.f)*unit;
+    const float y = screen.y * .5f + (4.f - labelY)*unit;
+    const ImU32 white = IM_COL32(252,254,255,255), green = IM_COL32(115,244,164,255);
+    const ImU32 gold = IM_COL32(255,215,82,255), dim = IM_COL32(177,193,206,255);
+    const ImU32 ink = IM_COL32(10,24,40,255), panel = IM_COL32(9,20,37,235);
+    const auto point = [&](float x, float dy) { return ImVec2(center+x*scale,y+dy*scale); };
+    const auto label = [&](float x, float dy, float size, ImU32 color, const char* text, bool centered) {
+        const float width = centered ? font->CalcTextSizeA(size,1000.f,0,text).x : 0;
+        draw->PushTextureID(font->ContainerAtlas->TexID);
+        draw->AddText(font,size*scale,point(x-width*.5f,dy-size*.5f),color,text);
+        draw->PopTextureID();
+    };
+    const auto button = [&](float x, ImU32 color, const char* key, const char* text) {
+        draw->AddCircleFilled(point(x,0),10*scale,color);
+        label(x,0,15,ink,key,true);
+        label(x+15,0,16,color == dim ? dim : white,text,false);
+    };
+    button(-178,green,"A","Next");
+    button(-111,IM_COL32(255,122,117,255),"B","Back");
+    draw->AddRectFilled(point(97,-9),point(140,9),IM_COL32(123,207,255,255),5*scale);
+    label(118,0,12,ink,"START",true);
+    label(146,0,15,white,"Continue",false);
+    if (saving)
+    {
+        const float angle = (now % 850) * (6.283185f/850);
+        draw->PathArcTo(point(-23,0),8*scale,angle,angle+4.8f,24);
+        draw->PathStroke(gold,0,3*scale);
+        label(-7,0,15,white,"Saving...",false);
+    }
+    else if (saved)
+    {
+        const float pulse = now-saved < 450 ? std::sin((now-saved)*3.141593f/450) : 0;
+        draw->AddCircleFilled(point(-19,0),(10+3*pulse)*scale,green);
+        draw->AddLine(point(-24,0),point(-20,4),ink,2*scale);
+        draw->AddLine(point(-20,4),point(-14,-4),ink,2*scale);
+        label(-1,0,15+2*pulse,green,"Saved",false);
+    }
+    else button(-45,reel.linked ? gold : dim,"Y","Save to Match Lab");
+    if (now < reel.noteUntil)
+    {
+        const float half = font->CalcTextSizeA(14,1000.f,0,reel.note).x*.5f + 12;
+        draw->AddRectFilled(point(-half,28),point(half,55),panel,8*scale);
+        label(0,41,14,white,reel.note,true);
+    }
+}
+
+#include "match_awards.inl"
+
 void draw()
 {
+    if (reelVisible) { reelHint(); reelVisible=false; }
+    labelAlpha = 0;
     if (helper && SDL_WaitProcess(helper,false,nullptr)) {
         SDL_DestroyProcess(helper);
         helper = nullptr;
         ipc[0]=0;
         unavailable=true;
     }
+    if (folder()) drawAwards();
     if (PortOnlinePanelOpen()) { open = confirm = menu = active = false; return; }
     if (menu && unavailable) {
         ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x-16,12),ImGuiCond_Always,ImVec2(1,0));
@@ -197,6 +336,62 @@ extern "C" bool PortLabOnline()
 }
 
 extern "C" const char* PortLabFolder() { return lab::folder(); }
+extern "C" void PortLabHighlightLabel(const void* label)
+{
+    lab::reelLabel = label;
+}
+
+extern "C" void PortLabHighlightPosition(const void* label, float x, float y, float alpha)
+{
+    if (label != lab::reelLabel) return;
+    lab::labelX = x;
+    lab::labelY = y;
+    lab::labelAlpha = alpha;
+}
+
+extern "C" void PortLabHighlight(const char* id, int time, bool save, int pad)
+{
+    using namespace lab;
+    reelVisible = true;
+    if (!id) id = "";
+    if (std::strcmp(reel.match,id))
+    {
+        reel = {};
+        std::snprintf(reel.match,sizeof reel.match,"%s",id);
+    }
+    reel.current = {time,save};
+    reel.linked = folder() && *id && time >= 0;
+    if (pad < 0 || pad >= 4 || reel.confirmed(pad)) return;
+    if (!reel.linked) return reel.message("Link a controller to Match Lab before kickoff.");
+    if (reel.ticket)
+    {
+        if (!(reel.current == reel.pending.clip) || pad != reel.pending.pad)
+            reel.message("Another save is in progress. Try again shortly.");
+        return;
+    }
+    const auto ticket = SDL_GetPerformanceCounter();
+    char path[1300], tmp[1300];
+    std::snprintf(path, sizeof path, "%s/favorite.txt", folder());
+    std::snprintf(tmp, sizeof tmp, "%s/favorite.tmp", folder());
+    if (FILE* file = std::fopen(tmp,"wb"))
+    {
+        const int written = std::fprintf(file,"%llu %s %d %d %d\n",(unsigned long long)ticket,id,pad+1,time,save?6:8);
+        if (std::fclose(file)==0 && written > 0 && SDL_RenamePath(tmp,path))
+        {
+            reel.pending = {reel.current,pad,0};
+            reel.ticket = ticket;
+            reel.noteUntil = 0;
+            reel.deadline = SDL_GetTicks() + 20000;
+            return;
+        }
+    }
+    reel.message("Unable to send the request to Match Lab.");
+}
+extern "C" bool PortLabLinked(int port)
+{
+    return port >= 0 && port < 4 && lab::state.players[port][0] &&
+           std::strcmp(lab::state.players[port], "Guest") != 0;
+}
 extern "C" const char* PortLabRoster()
 {
     // Read once at kickoff. A new login later cannot claim an earlier result.

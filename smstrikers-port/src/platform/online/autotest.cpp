@@ -195,7 +195,8 @@ extern "C" void PortOnlineAutotestFrame(int atMainMenu)
         const char* r = std::getenv("STRIKERS_ONLINE_REMATCHES");
         s_rematches = r != NULL ? std::atoi(r) : 0;
     }
-    if (st->phase == ONLINE_PHASE_POST_MATCH && s_rematches > 0 && s_votedFor != st->matchSerial)
+    if (st->phase == ONLINE_PHASE_POST_MATCH && s_rematches > 0 && s_votedFor != st->matchSerial &&
+        (st->reelDone || !std::getenv("STRIKERS_ONLINE_TEST_REEL")))
     {
         s_votedFor = st->matchSerial;
         s_rematches--;
@@ -220,6 +221,13 @@ extern "C" void PortOnlineAutotestFrame(int atMainMenu)
     // The pause menu reads the real pads, not the wander; after a few seconds, Continue.
     static int s_pausedFrames;
     const int pauser = PortSimPauseSlot();
+    static int lastPause = -1;
+    int remaining[2];
+    const int confirmed = PortSimPauseStatus(remaining);
+    if (confirmed >= 0 && confirmed != lastPause)
+        std::fprintf(stderr, "[autotest] pause display slot %d remaining %d %d\n",
+                     confirmed, remaining[0], remaining[1]);
+    lastPause = confirmed;
     if (PortSimBarrier() == PORT_BARRIER_PAUSE && pauser >= 0 &&
         PortOnlineSlotLocalPort(pauser) >= 0)
     {

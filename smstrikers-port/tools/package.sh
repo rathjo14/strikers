@@ -157,7 +157,7 @@ if [ "$WINDOWS" = "1" ] || [ "$(uname -s)" = Darwin ]; then
     cp tools/MatchLab.txt "$OUT/"
 elif [ "$(uname -s)" = Linux ]; then
     mkdir -p "$OUT/MatchLab"
-    cp tools/match_link.py tools/match_history.py tools/match_stats.py "$OUT/MatchLab/"
+    cp tools/match_link.py tools/match_history.py tools/match_stats.py tools/match_video.py "$OUT/MatchLab/"
     printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -E -s -B "$(dirname "$0")/match_link.py" "$@"' > "$OUT/MatchLab/MatchLab"
     chmod +x "$OUT/MatchLab/MatchLab"
     cp tools/MatchLab.txt "$OUT/"

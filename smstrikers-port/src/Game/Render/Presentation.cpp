@@ -3,6 +3,9 @@
 #include "port/lockstep.h"
 #include "port/online.h"
 #include "port/rollback.h"
+#include "port/match_link.h"
+#include "port/match_report.h"
+#include "dolphin/pad.h"
 #include "Game/BeginFrameTask.h"
 #include "Game/FixedUpdateTask.h"\n#include <stdlib.h>
 #include "Game/ParticleUpdateTask.h"
@@ -236,7 +239,8 @@ inline bool Presentation::DetectSkipPress() const
         }
     }
 
-    if (DuringEndOfGamePresentation() & (mTimeInFunction <= 1.2f))
+    const bool reel = nlStrCmp<char>(mCurrentFunction, "PlayHighlight") == 0;
+    if (!reel && DuringEndOfGamePresentation() && mTimeInFunction <= 1.2f)
     {
         return false;
     }
@@ -259,7 +263,7 @@ inline bool Presentation::DetectSkipPress() const
             cGlobalPad* pad = cPadManager::GetPad(i);
             if (pad != 0)
             {
-                if (cPadManager::GetPad(i)->JustPressed(7, true))
+                if (reel ? pad->JustPressed(PAD_BUTTON_START, false) : pad->JustPressed(7, true))
                 {
                     return true;
                 }
@@ -551,6 +555,35 @@ void Presentation::PlayJumbotron()
 
 void Presentation::WaitForAutoReplayCompletion(const char* wipe)
 {
+    ReplayChoreo& reel = ReplayChoreo::Instance();
+    if (nlStrCmp<char>(mCurrentFunction, "PlayHighlight") == 0 && !mByPassing &&
+        nlTaskManager::m_pInstance->m_CurrState == 0x10 && !reel.Done() &&
+        reel.mHighlightIndex >= 0 && reel.NumHighlights() > 0)
+    {
+        int direction = 0, favorite = -1;
+        bool restart = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int local = PortSimOnline() ? PortOnlineSlotLocalPort(i) : i;
+            cGlobalPad* pad = local >= 0 ? cPadManager::GetPad(i) : nullptr;
+            if (!pad) continue;
+            if (pad->JustPressed(PAD_BUTTON_B, false) || pad->JustPressed(PAD_BUTTON_LEFT, false)) direction = -1;
+            if (pad->JustPressed(PAD_BUTTON_A, false) || pad->JustPressed(PAD_BUTTON_RIGHT, false)) direction = 1;
+            if (pad->JustPressed(PAD_BUTTON_DOWN, false)) restart = true;
+            if (!direction && !restart && pad->JustPressed(PAD_BUTTON_Y, false)) favorite = local;
+            if (direction || restart || favorite >= 0) break;
+        }
+        if (direction || restart)
+        {
+            if (getenv("STRIKERS_LOG_NIS"))
+                OSReport("[reel] manual %d at %.2fs\n", direction, (double)mTimeInFunction);
+            reel.StartAutoReplay(REPLAY_TYPE_HIGHLIGHT, direction);
+            PlayOverlay("highlight", 0.0f, 30.0f);
+        }
+        const ReplayChoreo::Highlight& h = reel.mHighlights[reel.mHighlightIndex];
+        PortLabHighlight(PortMatchHighlightId(), h.labTime,
+                         h.mSideOfInterest == ReplayChoreo::HIGHLIGHT_QUALITY_SAVE, favorite);
+    }
     if (nlSingleton<ScreenTransitionManager>::Instance()->m_SelectedTransition == NULL)
     {
         nlSingleton<ScreenTransitionManager>::Instance()->SelectRandomTransition(wipe);
@@ -672,8 +705,8 @@ void Presentation::Update(float deltaT)
         if (!mSkipPressed)
         {
             mSkipPressed = DetectSkipPress();
-            // PORT: a skip bypasses presentation on every peer; simulation still waits at its barrier.
-            if (PortSimOnline())
+            // Intro and regular goal skips are shared. Endings and reel controls are local.
+            if (PortSimOnline() && !DuringEndOfGamePresentation())
                 mSkipPressed = PortOnlinePresentationSkip(PortSimPresentationId(), mSkipPressed) != 0;
         }
 

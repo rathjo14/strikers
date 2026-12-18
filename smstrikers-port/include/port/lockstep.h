@@ -161,6 +161,9 @@ unsigned int PortSimPresentationId(void);
 // machine, 3 times per side a match. The slot that paused until the host resumes, else -1.
 int PortSimPauseSlot(void);
 
+// For both pause overlays. Return the confirmed pausing slot, or -1 outside a shared pause.
+int PortSimPauseStatus(int remaining[2]);
+
 // Online: the session's input, barriers, hashes and clock drive the tick loop; 0 hands it back.
 void PortSimSetOnline(int online);
 

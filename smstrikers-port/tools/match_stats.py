@@ -1320,7 +1320,7 @@ def run(args):
 # How a play is written for the board: [hundredths of a second, kind, side, slot, x*10, y*10, ...],
 # the rest depending on the kind. The page (tools/match_board/index.html) reads the same layout.
 KINDS = ["has", "pass", "shot", "try", "floor", "shrug", "save", "catch", "goal", "post", "steal", "foul", "deke", "boost",
-         "super"]
+         "super", "clear"]
 PASS_OUT = ["lost", "done"]
 SHOT_OUT = ["goal", "saved", "post", "blocked", "off"]
 TRY_OUT = ["missed", "landed", "ridden"]
@@ -1355,6 +1355,8 @@ def pack(plays):
                     int(round(e.get("vx", 0) * 10)), int(round(e.get("vy", 0) * 10))]
         elif kind in ("shrug", "foul"):
             row += [e.get("on_s", -1), e.get("on_p", -1)]
+            if kind == "shrug":
+                row.append(1 if e.get("how") == "deke" else 0)
         elif kind in ("save", "catch"):
             row += [e.get("from_s", -1), e.get("from_p", -1)]
         elif kind == "goal":

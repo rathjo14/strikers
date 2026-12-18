@@ -47,7 +47,7 @@ def check(exe):
 def build():
     work = ROOT / "dist/lab-work"
     options = ["--windowed"]
-    packages = ["qrcode", "pyinstaller"]
+    packages = ["qrcode", "pyinstaller", "imageio-ffmpeg"]
     license_file = Path(sys.base_prefix)/"LICENSE.txt"
     if MAC:
         import certifi
@@ -60,6 +60,7 @@ def build():
     else:
         packages.append("colorama")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", *options,
+                    "--collect-all", "imageio_ffmpeg",
                     "--name", "MatchLab", "--noupx", "--distpath", OUTPUT, "--specpath", work,
                     "--workpath", work, ROOT / "tools/match_link.py"], cwd=ROOT, check=True)
     notices = HELPER.parent / "licenses"

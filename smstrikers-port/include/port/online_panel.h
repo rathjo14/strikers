@@ -10,6 +10,11 @@ extern "C" {
 // Each frame inside Aurora's ImGui frame: the panel, notices and the in-match status.
 void PortOnlinePanelDraw(void);
 
+#ifdef __cplusplus
+struct ImFont;
+ImFont* PortPanelBodyFont();
+#endif
+
 // Upload changed prompt art before the game opens its render pass.
 void PortOnlinePanelPrepare(void);
 

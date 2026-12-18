@@ -34,6 +34,10 @@ add_executable(online_panel_test
 target_include_directories(online_panel_test PRIVATE ../include ../src/platform/online)
 add_test(NAME online_panel COMMAND online_panel_test)
 
+add_executable(match_challenges_test match_challenges_test.cpp)
+target_include_directories(match_challenges_test PRIVATE ../include)
+add_test(NAME match_challenges COMMAND match_challenges_test)
+
 # The online session without the game: its wire format, then two machines over a simulated network.
 set(ONLINE_WIRE_SOURCES
     ../src/platform/online/desc.cpp

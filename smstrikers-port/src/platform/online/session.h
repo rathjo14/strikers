@@ -146,6 +146,7 @@ class Session
     void MatchLoaded();
     int MayBeginMatch();
     void MatchEnded();
+    void FinishReel();
     int TickInput(uint32_t tick, SlotInput out[ONLINE_MAX_SLOTS]);
 
     // Rollback: the earliest tick that ran on a wrong guess, or kNoTick; asking clears it.
@@ -586,6 +587,8 @@ class Session
     uint32_t m_edgeTick;
     int m_inputToEffectMs;
 
+    bool m_reelDone[ONLINE_MAX_MACHINES];
+    uint64_t m_reelDeadlineUs;
     uint64_t m_voteDeadlineUs;
 
     int m_problem;

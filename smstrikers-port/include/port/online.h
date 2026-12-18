@@ -376,7 +376,8 @@ typedef struct OnlineState
     char desyncComponent[32];   // the first differing hash component, when known
     char desyncReport[ONLINE_PATH_MAX];
 
-    float voteSeconds;          // post-match: seconds left in the rematch window
+    int reelDone;               // this machine has finished watching the post-match reel
+    float voteSeconds;          // zero while players are still watching highlights
 
     int nearbySearching;
     int nearbyCount;
@@ -485,6 +486,7 @@ int PortOnlineMayBeginMatch(void);
 
 // The final whistle, from inside the tick that ends the match.
 void PortOnlineMatchEnded(void);
+void PortOnlineFinishReel(void);
 
 // Slot input for `tick`, missing input guessed from the newest; 0 once past what snapshots reach.
 int PortOnlineTickInput(unsigned int tick, struct PADStatus* pads);

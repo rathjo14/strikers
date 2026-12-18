@@ -70,6 +70,10 @@ void PortMatchReportEvent(unsigned long id, void* data);
 void PortMatchReportShot(const void* shooter, float chanceBefore, float chanceAfter, int firstTime, int chip);
 // Any pass leaving the passer's foot, lobbed ones included (the game's own event skips those).
 void PortMatchReportPass(const void* passer, const void* target, int lob, int volley);
+// Long clearance. Keep it separate from both shots and passing statistics.
+void PortMatchReportClearance(const void* kicker);
+int PortMatchHighlightTime();
+const char* PortMatchHighlightId();
 // A body check (slide 0) or slide tackle (slide 1) being started; target may be NULL.
 void PortMatchReportTackleTry(const void* tackler, const void* target, int slide);
 // A body check or slide on the player with the ball that came to nothing: a stronger carrier

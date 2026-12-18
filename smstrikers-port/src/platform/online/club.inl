@@ -8,7 +8,8 @@ struct Directory {
 };
 static Directory list;
 static char note[128], bits[10001], dismissed[7];
-static bool linked, confirmed, focusInvite;
+static bool linked, confirmed, focusInvite, helperReady;
+static bool commandFailed;
 static int width, pad = 1, pending;
 static double nextRead, nextActivity;
 static int lastState;
@@ -25,9 +26,10 @@ static FILE* file(const char* name, const char* mode)
 
 static void command(const char* action)
 {
+    commandFailed=true;
     if (FILE* f=file("command.txt","wb")) {
-        std::fprintf(f,"%d %s\n",pad,action);
-        std::fclose(f);
+        const int written=std::fprintf(f,"%d %s\n",pad,action);
+        commandFailed=std::fclose(f)!=0 || written<0;
     }
 }
 
@@ -52,7 +54,7 @@ static void refresh()
     if (ImGui::GetTime()<nextRead) return;
     nextRead=ImGui::GetTime()+.35;
     list={};
-    confirmed=linked=false;
+    helperReady=confirmed=linked=false;
     width=pending=0;
     char roster[40]={}, names[4][32]={};
     FILE* f=file("state.txt","rb");
@@ -61,10 +63,14 @@ static void refresh()
     for (auto& name:names)
         valid=valid && std::fscanf(f,"%31[^\n]\n",name)==1;
     int w=0;
-    if (valid && std::fscanf(f,"%d %d",&pending,&w)==2 && w>0 && w<100 &&
-        std::fscanf(f,"%10000s",bits)==1 && std::strlen(bits)==(size_t)(w*w)) width=w;
+    valid=valid && std::fscanf(f,"%d %d",&pending,&w)==2 &&
+          pending>=0 && pending<=4 && w>=0 && w<100;
+    if (valid && w>0)
+        valid=std::fscanf(f,"%10000s",bits)==1 && std::strlen(bits)==(size_t)(w*w);
     std::fclose(f);
     if (!valid) return;
+    width=w;
+    helperReady=true;
     linked=std::strcmp(roster,"off")!=0;
     if (!linked) { signingOut=false; return; }
     for (int i=0;i<4;++i) if (std::strcmp(names[i],"Guest")) { pad=i+1; break; }
@@ -123,6 +129,13 @@ static void login()
         ImGui::TextWrapped("Match Lab is unavailable. Use a full desktop package with Match Lab and match history enabled.");
         return;
     }
+    if (!helperReady) {
+        ImGui::TextWrapped("Waiting for Match Lab to start. Check for a system prompt behind the game.");
+        muted_text("If this continues, close all copies of the game and reopen the full download with the MatchLab folder beside the game.");
+        return;
+    }
+    if (commandFailed)
+        ImGui::TextWrapped("Could not send the request to Match Lab. Try again or restart the game.");
     if (linked) {
         ImGui::TextWrapped("Checking your account and loading players. If this takes a while, check your connection.");
         if (row("disconnect",signingOut ? "Confirm sign out" : "Sign out of Match Lab")) {

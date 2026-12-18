@@ -489,8 +489,9 @@ void Session::MatchEnded()
     m_endTick = m_loopNext > 0 ? m_loopNext - 1 : 0;
     m_scheduleRunning = false;
     m_phase = ONLINE_PHASE_POST_MATCH;
+    // The result is final. Browsing clips is local and consumes no voting time.
     if (IsHost())
-        m_voteDeadlineUs = now + 60000000;
+        m_reelDeadlineUs = now + 120000000;
     Record("end tick %u", m_endTick);
     for (size_t i = 0; i < m_links.size(); i++)
     {

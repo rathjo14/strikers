@@ -324,6 +324,15 @@ void follow(const OnlineState& st)
         break;
     case STAGE_PLAY:
     {
+        // Event 3 arrives after the native winner sequence and local highlight reel.
+        // The host starts the vote after all reels finish, or when viewing times out.
+        if (st.phase == ONLINE_PHASE_POST_MATCH && !st.reelDone &&
+            (FrontEnd::m_bGameOver || st.voteSeconds > 0.0f))
+        {
+            OSReport("[online] match %u: reel %s, opening vote\n", (unsigned)s_serial,
+                     FrontEnd::m_bGameOver ? "finished" : "timed out");
+            PortOnlineFinishReel();
+        }
         // Out of the match by the game's own way, the pause menu's Quit: leave the room too, so
         // the others drop this machine instead of waiting on it.
         const nlTaskManager* t = nlTaskManager::m_pInstance;

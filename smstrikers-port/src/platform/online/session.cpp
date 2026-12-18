@@ -214,7 +214,8 @@ void Session::Reset(bool keepNearby)
     m_edgeUs = 0;
     m_edgeTick = 0;
     m_inputToEffectMs = 0;
-    m_voteDeadlineUs = 0;
+    std::memset(m_reelDone, 0, sizeof m_reelDone);
+    m_reelDeadlineUs = m_voteDeadlineUs = 0;
     m_problem = ONLINE_PROBLEM_NONE;
     m_problemMachine = -1;
     m_problemSeconds = 0;
@@ -978,6 +979,22 @@ int Session::Start()
     return 1;
 }
 
+void Session::FinishReel()
+{
+    if (m_phase != ONLINE_PHASE_POST_MATCH || m_self < 0 || m_reelDone[m_self])
+        return;
+    m_reelDone[m_self] = true;
+    if (IsHost())
+        HostCheckVotes(m_env->NowUs());
+    else
+    {
+        // Reuse the room's reliable ready signal. It never casts a rematch vote.
+        Message m = {};
+        m.u.ready = 1;
+        SendReliableTo(0, MSG_READY, m);
+    }
+}
+
 int Session::Vote(int slot, int vote)
 {
     if (m_phase != ONLINE_PHASE_POST_MATCH || vote < ONLINE_VOTE_REMATCH ||
@@ -1005,6 +1022,7 @@ int Session::Vote(int slot, int vote)
     }
     if (!any)
         return 0;
+    m_reelDone[m_self] = true;
     if (vote == ONLINE_VOTE_LEAVE)
     {
         Flush();
@@ -1068,6 +1086,8 @@ void Session::BeginLoading(uint32_t serial)
     const uint64_t now = m_env->NowUs();
     m_serial = serial;
     m_skipPresentation = 0;
+    std::memset(m_reelDone, 0, sizeof m_reelDone);
+    m_reelDeadlineUs = m_voteDeadlineUs = 0;
     m_phase = ONLINE_PHASE_LOADING;
     m_selection.stage = 0;
     m_loadingSinceUs = now;
@@ -1139,11 +1159,13 @@ void Session::HostCheckVotes(uint64_t now)
     int voted = 0;
     int rematch = 0;
     int change = 0;
+    bool watching = false;
     for (int m = 0; m < ONLINE_MAX_MACHINES; m++)
     {
         if (!m_room[m].present || !m_room[m].connected)
             continue;
         machines++;
+        watching |= !m_reelDone[m];
         for (int h = 0; h < ONLINE_MAX_LOCAL_HUMANS; h++)
         {
             const RoomHuman& hu = m_room[m].human[h];
@@ -1158,6 +1180,14 @@ void Session::HostCheckVotes(uint64_t now)
             if (hu.vote == ONLINE_VOTE_CHANGE_TEAMS)
                 change++;
         }
+    }
+    if (m_voteDeadlineUs == 0)
+    {
+        // An idle machine or a stuck cinematic must not hold the room forever.
+        if (watching && now < m_reelDeadlineUs)
+            return;
+        m_voteDeadlineUs = now + 60000000;
+        RoomChanged();
     }
     const bool timeUp = now >= m_voteDeadlineUs;
     if (voted < humans && !timeUp)
@@ -1431,6 +1461,14 @@ void Session::HandleMessage(Link& link, const Message& m, uint64_t now, uint64_t
     case MSG_READY:
         if (!host || from <= 0)
             return;
+        // A guest can get through the ending before the host confirms the last tick.
+        if (m_phase == ONLINE_PHASE_MATCH || m_phase == ONLINE_PHASE_POST_MATCH)
+        {
+            if (m.u.ready)
+                m_reelDone[from] = true;
+            HostCheckVotes(now);
+            return;
+        }
         m_room[from].ready = m.u.ready != 0;
         RoomChanged();
         return;
@@ -1519,7 +1557,10 @@ void Session::HandleMessage(Link& link, const Message& m, uint64_t now, uint64_t
         RoomMachine& rm = m_room[from];
         for (int h = 0; h < ONLINE_MAX_LOCAL_HUMANS; h++)
             if (rm.human[h].used && rm.human[h].slot == m.u.vote.slot)
+            {
                 rm.human[h].vote = m.u.vote.vote;
+                m_reelDone[from] = true;
+            }
         RoomChanged();
         HostCheckVotes(now);
         return;
@@ -1695,8 +1736,8 @@ void Session::GuestRoomState(const MsgRoomState& r)
         }
     }
     m_expectedDelay = r.delayTicks;
-    if (m_phase == ONLINE_PHASE_POST_MATCH)
-        m_voteDeadlineUs = m_env->NowUs() + (uint64_t)r.voteSeconds * 1000000u;
+    if (m_phase == ONLINE_PHASE_POST_MATCH && r.phase == ONLINE_PHASE_POST_MATCH)
+        m_voteDeadlineUs = r.voteSeconds ? m_env->NowUs() + (uint64_t)r.voteSeconds * 1000000u : 0;
     if (!m_room[m_self].present && m_phase != ONLINE_PHASE_MATCH)
         Fail(ONLINE_ERR_CONNECTION_LOST, "The host removed this machine from the room.");
 }
@@ -1912,6 +1953,7 @@ void Session::FillState(uint64_t now)
     std::memcpy(s.desyncComponent, m_desyncComponent, sizeof s.desyncComponent);
     std::memcpy(s.desyncReport, m_desyncReport, sizeof s.desyncReport);
 
+    s.reelDone = m_phase == ONLINE_PHASE_POST_MATCH && m_self >= 0 && m_reelDone[m_self];
     if (m_phase == ONLINE_PHASE_POST_MATCH && m_voteDeadlineUs != ~0ull && m_voteDeadlineUs > now)
         s.voteSeconds = (float)(m_voteDeadlineUs - now) / 1e6f;
 

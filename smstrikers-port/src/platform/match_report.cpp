@@ -2,6 +2,7 @@
 // when it ends. It only reads the game; it rolls no dice and changes nothing.
 
 #include "port/match_report.h"
+#include "port/match_challenges.h"
 #include "port/match_link.h"
 
 #include "port/benchmark.h"
@@ -169,6 +170,8 @@ int limit()
 FILE* s_history = NULL;
 char s_partial[1280];
 char s_complete[1280];
+char s_highlightId[80];
+matchlab::ChallengeReport s_challenges;
 
 // Rewinding a tick restores the counters and the end of the valid text.
 // Later events overwrite speculative text. Only the confirmed prefix reaches disk.
@@ -206,6 +209,8 @@ const bool s_reportState = (
     PortSimState(&s_lastClock, sizeof s_lastClock), PortSimState(&s_lastTrack, sizeof s_lastTrack),
     PortSimState(&s_extra, sizeof s_extra), PortSimState(&s_holder, sizeof s_holder),
     PortSimState(&s_free, sizeof s_free), PortSimState(&s_freeSince, sizeof s_freeSince),
+    PortSimState(&s_challenges.progress, sizeof s_challenges.progress),
+    PortSimState(&s_challenges.filmTime, sizeof s_challenges.filmTime),
     PortSimState(&s_used, sizeof s_used), true);
 
 void write_line(const char* fmt, ...)
@@ -255,6 +260,8 @@ void start_history()
     const long long started = (long long)time(NULL);
     char id[80];
     snprintf(id, sizeof id, "%lld-%llu", started, port_monotonic_ns());
+    if (strcmp(roster, "off") != 0)
+        snprintf(s_highlightId, sizeof s_highlightId, "%s", id);
     snprintf(s_partial, sizeof s_partial, "%s/%s.part", dir, id);
     snprintf(s_complete, sizeof s_complete, "%s/%s.txt", dir, id);
     s_history = fopen(s_partial, "wbx");
@@ -298,6 +305,10 @@ void start_history()
         for (int i = 0; i < 4; ++i)
             sides[i] = info->GetPlayingSide(i);
     }
+    s_challenges.online = online;
+    for (int port = 0; port < 4; ++port)
+        if (s_highlightId[0] && (sides[port] == 0 || sides[port] == 1) && PortLabLinked(port))
+            s_challenges.pads[sides[port]] |= 1u << port;
     fprintf(s_history, "id=%s started=%lld build=%s stadium=%d pad0=%d pad1=%d pad2=%d pad3=%d lab=%s\n",
             id, started, STRIKERS_VERSION_STR, (int)info->GetStadium(), sides[0], sides[1], sides[2], sides[3], roster);
 #endif
@@ -325,7 +336,12 @@ void close_history(bool finished)
     else if (error || !closed || rename(s_partial, s_complete) != 0)
         fprintf(stderr, "[history] Could not save the completed match.\n");
     else
+    {
+        s_challenges.complete = true;
         fprintf(stderr, "[history] Saved completed match.\n");
+    }
+    if (!s_challenges.complete)
+        s_challenges = {};
 }
 
 bool plays()
@@ -715,15 +731,33 @@ int PortMatchSkipDraw(void)
     return fast && !PortOnlineActive();
 }
 
+const matchlab::ChallengeReport& PortMatchChallenges() { return s_challenges; }
+
 void PortMatchReportCancel(void)
 {
     close_history(false);
     s_inMatch = false;
 }
 
+int PortMatchHighlightTime()
+{
+    if (!g_pGame || !g_pGame->m_pGameClock)
+        return -1;
+    // The recording writes t and e separately to two decimals. Match its
+    // rounding at the edge of a challenge window, even during slow motion.
+    return (int)nearbyint((double)game_clock() * 100) + (int)nearbyint((double)s_extra * 100);
+}
+
+const char* PortMatchHighlightId()
+{
+    return s_highlightId;
+}
+
 void PortMatchReportBegin(void)
 {
     PortMatchReportCancel();
+    s_challenges = {};
+    s_highlightId[0] = 0;
     if (limit() < 0 && !getenv("STRIKERS_MATCH_REPORT"))
         start_history();
     memset(s_counts, 0, sizeof s_counts);
@@ -778,6 +812,8 @@ void PortMatchReportUpdate(void)
 
     follow_ball();
     measure();
+    if (s_history)
+        s_challenges.filmTime = g_pGame->IsGameplayOrOvertime() ? PortMatchHighlightTime() : -1;
 
     if (s_onlineText)
         return; // The game can still roll back until online_end.
@@ -889,6 +925,9 @@ void PortMatchReportEvent(unsigned long id, void* data)
         int scorerSide, scorerSlot, assistSide, assistSlot;
         where(goal->pScorer, &scorerSide, &scorerSlot);
         where(goal->pAssister, &assistSide, &assistSlot);
+        if (s_history)
+            s_challenges.progress.goal(goal->uTeamIndex, scorerSide, scorerSlot, assistSlot,
+                                       goal->uNumGoalsScored, PortMatchHighlightTime(), PortSimTick());
         play("goal", goal->pScorer, "for=%d by_s=%d by_p=%d assist_p=%d type=%d worth=%d ox=%.1f oy=%.1f", (int)goal->uTeamIndex, scorerSide,
              scorerSlot, assistSlot, (int)goal->uGoalType, (int)goal->uNumGoalsScored, (double)goal->v3ShotPosition.x,
              (double)goal->v3ShotPosition.y);
@@ -940,6 +979,12 @@ void PortMatchReportShot(const void* shooter, float chanceBefore, float chanceAf
     }
 }
 
+void PortMatchReportClearance(const void* kicker)
+{
+    if (s_inMatch)
+        play("clear", kicker, NULL);
+}
+
 void PortMatchReportPass(const void* passer, const void* target, int lob, int volley)
 {
     Counts* c = counts_of(passer);
@@ -964,6 +1009,9 @@ void PortMatchReportTackleTry(const void* tackler, const void* target, int slide
     if (c == NULL)
         return;
     (slide ? c->triesSlide : c->triesHit)++;
+    int side, slot;
+    if (s_history && where(tackler, &side, &slot))
+        s_challenges.progress.team[side].attempt(slot, PortMatchHighlightTime(), PortSimTick());
 
     int onSide, onSlot;
     where(target, &onSide, &onSlot);
@@ -991,6 +1039,13 @@ void PortMatchReportKnock(const void* attacker, const void* victim, int slide)
     {
         (slide ? c->landedSlide : c->landedHit)++;
         c->landedOnBall += onBall ? 1 : 0;
+        int side, slot, other, target;
+        if (s_history && where(attacker, &side, &slot) && where(victim, &other, &target) && other != side)
+        {
+            auto& team = s_challenges.progress.team[side];
+            ++team.players[slot].tackles;
+            team.check(PortSimTick());
+        }
     }
     if (Counts* c = counts_of(victim))
         c->knockedDown++;
@@ -1023,5 +1078,12 @@ void PortMatchReportDekeBoost(const void* player)
     if (c == NULL)
         return;
     c->dekeBoosts++;
+    int side, slot;
+    if (s_history && where(player, &side, &slot))
+    {
+        auto& team = s_challenges.progress.team[side];
+        ++team.players[slot].boosts;
+        team.check(PortSimTick());
+    }
     play("boost", player, NULL);
 }

@@ -144,6 +144,7 @@ const Entry kEnglish[] = {
     { T_REMATCH, "", QT_TRANSLATE_NOOP("Online", "Rematch") },
     { T_BACK_TO_ROOM, "", QT_TRANSLATE_NOOP("Online", "Back to room") },
     { T_VOTE_SECONDS, "d", QT_TRANSLATE_NOOP("Online", "%d s to vote") },
+    { T_WATCHING_HIGHLIGHTS, "", QT_TRANSLATE_NOOP("Online", "Waiting for highlights to finish") },
     { T_VOTED, "", QT_TRANSLATE_NOOP("Online", "voted") },
 
     { T_OPPONENTS_LEFT, "", QT_TRANSLATE_NOOP("Online", "Opponents left") },
@@ -193,6 +194,7 @@ const Entry kEnglish[] = {
     { T_MILLISECONDS, "d", QT_TRANSLATE_NOOP("Online", "%d ms") },
     { T_PORT_RANGE, "", QT_TRANSLATE_NOOP("Online", "Must be from 1025 to 49151.") },
     { T_PAUSED_BY, "s", QT_TRANSLATE_NOOP("Online", "%s paused the match") },
+    { T_PAUSES_LEFT, "sdsd", QT_TRANSLATE_NOOP("Online", "Pauses left    %s %d   |   %s %d") },
     { T_PAUSE_ALLOWED, "", QT_TRANSLATE_NOOP("Online", "Allow pausing (3 per side)") },
     { T_MATCH_SETTINGS, "", QT_TRANSLATE_NOOP("Online", "Match settings") },
     { T_MATCH_LENGTH, "", QT_TRANSLATE_NOOP("Online", "Match length") },

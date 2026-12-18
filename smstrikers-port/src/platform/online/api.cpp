@@ -996,6 +996,15 @@ int PortOnlineMayBeginMatch(void)
     return s_session != NULL && s_session->MayBeginMatch();
 }
 
+void PortOnlineFinishReel(void)
+{
+    std::lock_guard<std::mutex> g(s_lock);
+    if (s_session == NULL)
+        return;
+    s_session->FinishReel();
+    after_command_locked();
+}
+
 void PortOnlineMatchEnded(void)
 {
     std::lock_guard<std::mutex> g(s_lock);

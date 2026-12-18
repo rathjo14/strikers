@@ -67,7 +67,7 @@ jobs:
         run: |
           python -m venv "$env:RUNNER_TEMP/lab-freeze"
           $python = "$env:RUNNER_TEMP/lab-freeze/Scripts/python.exe"
-          & $python -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2
+          & $python -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 imageio-ffmpeg==0.6.0
           "LAB_PYTHON=$($python.Replace('\','/'))" >> $env:GITHUB_ENV
 
       - name: Install toolchain (Windows)
@@ -182,7 +182,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/lab-freeze"
           helper="$RUNNER_TEMP/lab-freeze/bin/python"
-          "$helper" -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 cryptography certifi
+          "$helper" -m pip install --only-binary=:all: pyinstaller==6.16.0 qrcode==8.2 imageio-ffmpeg==0.6.0 cryptography certifi
           echo "LAB_PYTHON=$helper" >> "$GITHUB_ENV"
           # Use an isolated keychain on this ephemeral runner for packaging tests.
           chain="$RUNNER_TEMP/lab-test.keychain-db"

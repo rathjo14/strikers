@@ -11,6 +11,7 @@ results. Guests can play offline. No Python installation is required.
 
 Linux: Use a system Python 3.10 or newer with a browser. Links and pending
 uploads last for this session only. QR pairing also needs the qrcode package.
+Game footage on Linux needs FFmpeg with libx264 installed on the PATH.
 
 At the main menu, press F8 for Match Lab. F7 selects a controller.
 Press F9 to scan a five-minute QR code or F10 to sign in on this computer.
@@ -39,6 +40,17 @@ keeps the rule. Guests joining a host normally do not need this setup.
 Completed games with participating linked controllers share results and replays with
 the linked players. Guests can play offline without signing in. Disconnected online games
 are skipped. On Windows and Mac reopen the game later to retry queued uploads.
+
+Linked games can record a silent copy of the game picture for browser highlights.
+Only the game render is captured. Your desktop, webcam and microphone stay private.
+The companion buffers up to 12 minutes of active play in memory at 720p. Only
+earned badge clips and highlights saved in-game upload. Press Y within five minutes
+of the result to save a clip. Older bookmarks may have only an overhead replay.
+Match reports and overhead replay data still cover the whole match.
+Featured favorites are visible to approved league members. Other footage stays private
+to participants. Leave the game running while video uploads. Scores and video upload
+separately. Video cannot resume after quitting. Set STRIKERS_MATCH_VIDEO=0 in your
+environment before launch to skip recording on this device.
 
 If an update appears, press U to open the release on GitHub. Download the matching
 archive for Windows, Intel Mac (x86_64) or Apple Silicon (arm64). Extract to a new folder.

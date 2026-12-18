@@ -12,6 +12,10 @@
 #include "strikers_version.h"
 #include "port/overlay.h"
 #include "port/match_link.h"
+#include "port/match_challenges.h"
+void PortFilmFrame(const char* folder, const char* id, unsigned time);
+#include "port/match_report.h"
+#include "port/online.h"
 #include "port/aspect.h"
 #include "port/control.h"
 #include "port/audio.h"

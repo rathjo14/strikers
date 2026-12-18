@@ -39,6 +39,10 @@ def start(args, folder, index, port):
                     ONLINE_AUTOTEST=address + str(port), ONLINE_PUBLIC=0, ONLINE_PORT=port,
                     ONLINE_WANDER=args.seed + index, ONLINE_STATS=1,
                     ONLINE_REMATCHES=int(args.case == "rematch"))
+    if args.reel:
+        settings.update(LOG_NIS=1, ONLINE_TEST_REEL=1)
+        # Drive both pads toward goal instead of waiting on two random walks.
+        settings.pop("ONLINE_WANDER")
     if args.case == "pause":
         settings["ONLINE_WANDER_START"] = 1
     if args.relay:
@@ -58,7 +62,11 @@ def start(args, folder, index, port):
         settings["ONLINE_LEAVE_AT"] = 400
     env = {k:v for k,v in os.environ.items() if not k.startswith("STRIKERS_")}
     env.update({"STRIKERS_" + k:str(v) for k,v in settings.items()})
-    env["SDL_VIDEODRIVER"] = "dummy"
+    if args.film and not index:
+        env.pop("STRIKERS_BACKEND")
+        env.update(STRIKERS_WINDOW_SIZE="1280x720", STRIKERS_FULLSCREEN="0", STRIKERS_MATCH_LAB="0")
+    else:
+        env["SDL_VIDEODRIVER"] = "dummy"
     exe = (args.incompatible_guest if index and args.incompatible_guest else args.exe).resolve()
     with (folder / "out").open("wb") as out:
         return subprocess.Popen([str(exe)], cwd=exe.parent,
@@ -82,6 +90,12 @@ def verify(logs, case):
             freezes = {tick: slot for slot, tick in re.findall(r"slot (\d+) pauses, freeze t=(\d+)", log)}
             slots = [freezes.get(tick) for tick in resumes[index]]
             require(slots.count("0") == slots.count("1") == 3, "Missing matching freeze ticks")
+            remaining, expected = [3, 3], []
+            for slot in slots:
+                remaining[int(slot)] -= 1
+                expected.append((slot, *map(str, remaining)))
+            shown = re.findall(r"pause display slot (\d+) remaining (\d+) (\d+)", log)
+            require(shown == expected, f"Wrong pause counts on peer {index}: {shown} vs {expected}")
             require(f"continuing from the pause slot {index} opened (menu open 1)" in log,
                     "Local Start did not open the pause menu")
         print("PASS synchronized pause and resume ticks", resumes[0])
@@ -160,18 +174,66 @@ def run(args):
     try:
         for i, name in enumerate(("host", "guest")):
             jobs[root/name] = start(args, root/name, i, port)
+            if args.film and not i:
+                import match_video
+                recorder = match_video.Recorder(root/name,root/name/"match-history",None)
+                capture = threading.Thread(target=recorder.capture,daemon=True)
+                capture.start()
             time.sleep(.4)
         deadline = time.monotonic() + args.timeout
         target = 2 if args.case == "rematch" else 1
+        favorites = [set(), set()]
+        receipts = [set(), set()]
         finish = None
         while time.monotonic() < deadline:
             logs = [read(folder) for folder in jobs]
-            for (folder, proc), log in zip(jobs.items(), logs):
+            for index, ((folder, proc), log) in enumerate(zip(jobs.items(), logs)):
                 require(proc.poll() is None, folder.name + " exited early")
+                if args.reel and args.record:
+                    for report in (folder / "match-history").glob("*.txt"):
+                        if report.stem in receipts[index]:
+                            continue
+                        # Fake a first unlock, then an empty rematch receipt. Never use Firebase.
+                        award = "" if receipts[index] else "1 muda 7 Page Muda\n"
+                        receipt = folder / f"awards-{report.stem}.txt"
+                        tmp = receipt.with_suffix(".tmp")
+                        tmp.write_bytes(("confirmed\n" + award).encode("ascii"))
+                        tmp.replace(receipt)
+                        receipts[index].add(report.stem)
                 if "enter scene 3\n" not in log:
                     send(folder, "press START" if "enter scene 2\n" in log else "press A")
                 elif "first tick" in log:
                     send(folder, "dump")
+                    if args.reel and log.rfind("first tick") > log.rfind("last tick t="):
+                        send(folder, "stick -100 0 360" if index else "stick 100 0 360")
+                        send(folder, "press B 35")
+                if args.reel and "last tick t=" in log:
+                    ending = log.rsplit("last tick t=", 1)[1]
+                    if "[reel] play " in ending and "reel finished, opening vote" not in ending:
+                        # Let the host finish first. Its Start must leave the guest browsing.
+                        if index and logs[0].count("reel finished, opening vote") < log.count("last tick t="):
+                            continue
+                        if "[reel] manual 1 " not in ending:
+                            button = "A"
+                        elif "[reel] manual -1 " not in ending:
+                            button = "B"
+                        elif args.record and len(favorites[index]) < log.count("last tick t="):
+                            request = folder / "favorite.txt"
+                            if request.exists():
+                                ticket, mid, pad, moment, kind = request.read_text("ascii").split()
+                                require(pad == "1" and kind in ("6", "8") and int(moment) >= 0
+                                        and mid not in favorites[index]
+                                        and mid in {p.stem for p in (folder / "match-history").glob("*.txt")},
+                                        "Wrong controller, moment or match for favorite")
+                                favorites[index].add(mid)
+                                request.unlink()
+                                # Stand in for the companion. No cloud calls or real controller keys.
+                                (folder / "favorite-result.txt").write_text(f"{ticket} saved\n", "ascii")
+                                continue
+                            button = "Y"
+                        else:
+                            button = "START"
+                        send(folder, "press " + button)
             if args.incompatible_guest:
                 require(all("first tick" not in log for log in logs), "Incompatible match started")
                 if "That room speaks online protocol" in logs[1]:
@@ -184,7 +246,8 @@ def run(args):
                 if any("leaving the match" in log for log in logs):
                     finish = finish or time.monotonic() + 7
             elif all(log.count("last tick t=") >= target for log in logs):
-                finish = finish or time.monotonic() + 1
+                if not args.reel or all(log.count("reel finished, opening vote") == target for log in logs):
+                    finish = finish or time.monotonic() + 1
             if finish and time.monotonic() >= finish:
                 break
             time.sleep(.6)
@@ -210,11 +273,48 @@ def run(args):
         print("PASS incompatible guest rejected before kickoff")
         return
     verify([read(folder) for folder in jobs], args.case)
+    if args.reel:
+        for folder in jobs:
+            for ending in read(folder).split("last tick t=")[1:]:
+                require(re.search(r"fn='(GoalSuddenDeath|ImplGameEnd|GameEndNoSuddenDeath)'", ending)
+                        and "[reel] play " in ending and "[reel] manual 1 " in ending
+                        and "[reel] manual -1 " in ending and "reel finished, opening vote" in ending,
+                        "Missing celebration, clip controls or local finish")
+        print("PASS independent celebrations, highlight navigation and Start on both peers")
+        if args.record:
+            for folder in jobs:
+                seen = re.findall(r"\[lab\] full-time badges (\d+)", read(folder))
+                require(seen == ["1", "0"][:target], "Wrong full-time summary: " + str(seen))
+            print("PASS isolated badge receipts on both peers")
+            require(all(len(saved) == target for saved in favorites), "Missing favorite requests")
+            print("PASS favorite requests for each local controller and finished match")
     if args.relay:
         require((pair.forwarded > 0) == (args.relay != "direct"), "Unexpected transport")
         print("PASS", args.relay, pair.forwarded, "relayed game packets")
     if args.record:
         verify_recordings(jobs, args.case)
+    if args.film:
+        recorder.stop.set()
+        capture.join(10)
+        (root/"host"/"film.bin").unlink(missing_ok=True)
+        from match_history import read_game
+        import json
+        require(len(recorder.buffers)==target, "Missing rendered film")
+        for mid, film in recorder.buffers.items():
+            times = film.times
+            require(times[-1]-times[0]>1000,"Short film")
+            _,plays,_ = read_game(root/"host"/"match-history"/(mid+".txt"))
+            cuts = [dict(start=p[0]-800,end=p[0]+150) for p in plays if p[1] in (6,8)]
+            film.keep(cuts)
+            require(film.groups,"No goal or save captured")
+            # Disposable Windows playback fixtures. Never export a whole game.
+            folder = root/"host"/("scenes-"+mid)
+            folder.mkdir()
+            (folder/"header").write_bytes(film.header)
+            (folder/"clock.json").write_text(json.dumps(times))
+            for i,part in film.groups.items():
+                (folder/str(i)).write_bytes(part)
+            print("PASS rendered game",len(times),"frames",len(film.groups),"selected groups")
     if args.check_roles:
         applied = []
         for folder in jobs:
@@ -233,6 +333,7 @@ if __name__ == "__main__":
     cli.add_argument("--output", type=Path, help="Existing parent for temporary test folders")
     cli.add_argument("--case", choices=("match","rematch","pause","guest-leaves","host-leaves"), default="rematch")
     cli.add_argument("--record", action="store_true", help="Create local test recordings with a disposable roster")
+    cli.add_argument("--reel", action="store_true", help="Exercise both local highlight reels before voting")
     cli.add_argument("--relay", choices=("direct", "fallback", "forced"), help="Test a paired loopback relay")
     cli.add_argument("--netsim", help="One-way delay in ms,jitter in ms,loss percent (e.g. 15,3,0.5)")
     cli.add_argument("--timeout", type=int, default=420)
@@ -240,4 +341,10 @@ if __name__ == "__main__":
     checks.add_argument("--check-roles", action="store_true", help="Compare online stats with conflicting offline overrides")
     checks.add_argument("--incompatible-guest", type=Path, help="Older game executable expected to get a protocol error")
     cli.add_argument("--seed", type=int, default=514, help="Controller input seed, not the match seed")
-    run(cli.parse_args())
+    cli.add_argument("--film", action="store_true", help="Render the local host and encode temporary game video")
+    args = cli.parse_args()
+    if args.film and not (args.record and args.reel):
+        cli.error("--film requires --record --reel")
+    if args.reel and (args.case not in ("match", "rematch") or args.incompatible_guest):
+        cli.error("--reel requires a compatible match or rematch")
+    run(args)
