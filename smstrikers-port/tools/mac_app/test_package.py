@@ -81,7 +81,8 @@ def test(archive):
         except Exception:
             sample = subprocess.run(["sample", "Strikers Launcher", "1", "20"],
                                     capture_output=True, text=True, timeout=15)
-            print(sample.stdout[:3000], sample.stderr[:300])
+            print(sample.stdout.split("Thread_", 2)[1][:14000] if "Thread_" in sample.stdout
+                  else sample.stdout[:400], sample.stderr[:300])
             raise
         finally:
             if launch_log.exists():

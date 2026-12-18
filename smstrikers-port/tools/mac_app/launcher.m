@@ -30,8 +30,8 @@ static NSString *const discKey = @"GameDataPath";
 - (void)show {
     if (self.window.miniaturized) [self.window deminiaturize:nil];
     [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
     NSLog(@"Strikers launcher window %ld visible %d", (long)self.window.windowNumber, self.window.visible);
+    if (!NSApp.active) [NSApp activateIgnoringOtherApps:YES];
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
@@ -40,13 +40,12 @@ static NSString *const discKey = @"GameDataPath";
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    NSLog(@"Preparing the Strikers launcher");
-    NSMenu *menu = [NSMenu new];
-    NSMenuItem *item = [menu addItemWithTitle:@"Strikers Launcher" action:nil keyEquivalent:@""];
-    item.submenu = [NSMenu new];
-    [item.submenu addItemWithTitle:@"Quit Strikers Launcher" action:@selector(terminate:) keyEquivalent:@"q"];
-    NSApp.mainMenu = menu;
+    // Finish handling Finder's open event before asking AppKit for a window.
+    [self performSelector:@selector(buildWindow) withObject:nil afterDelay:0];
+}
 
+- (void)buildWindow {
+    NSLog(@"Preparing the Strikers launcher");
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 200)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
@@ -55,7 +54,9 @@ static NSString *const discKey = @"GameDataPath";
     self.window.releasedWhenClosed = NO;
     self.window.restorable = NO;
     NSView *view = self.window.contentView;
-    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    NSLog(@"Preparing launcher controls");
+    NSString *iconFile = [NSBundle.mainBundle pathForResource:@"strikers" ofType:@"icns"];
+    NSImageView *icon = [NSImageView imageViewWithImage:[[NSImage alloc] initWithContentsOfFile:iconFile]];
     icon.frame = NSMakeRect(22, 85, 84, 84);
     [view addSubview:icon];
     NSTextField *title = [NSTextField labelWithString:@"Strikers"];
@@ -79,8 +80,14 @@ static NSString *const discKey = @"GameDataPath";
     NSString *provided = NSProcessInfo.processInfo.environment[@"STRIKERS_DATA"];
     self.disc = provided ?: [NSUserDefaults.standardUserDefaults stringForKey:discKey];
     [self updateDisc];
+    NSLog(@"Presenting the Strikers launcher");
     [self.window center];
     [self show];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Main Menu"];
+    NSMenuItem *item = [menu addItemWithTitle:@"Strikers Launcher" action:NULL keyEquivalent:@""];
+    item.submenu = [[NSMenu alloc] initWithTitle:@"Strikers Launcher"];
+    [item.submenu addItemWithTitle:@"Quit Strikers Launcher" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSApp.mainMenu = menu;
     if (provided.length) [self playGame:nil];
 }
 
