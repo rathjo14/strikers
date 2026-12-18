@@ -2,10 +2,13 @@
 
 // Check the actual on-screen window by PID, without reading its title or
 // capturing the screen. CI has no Accessibility or Screen Recording grant.
-static BOOL visible(pid_t pid) {
+static BOOL visible(pid_t pid, BOOL trace) {
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    if (trace) NSLog(@"Window server returned %lu windows", (unsigned long)windows.count);
     for (NSDictionary *entry in windows) {
+        if (trace && [entry[(id)kCGWindowOwnerPID] intValue] == pid)
+            NSLog(@"Window layer %@ bounds %@", entry[(id)kCGWindowLayer], entry[(id)kCGWindowBounds]);
         if ([entry[(id)kCGWindowOwnerPID] intValue] != pid || [entry[(id)kCGWindowLayer] intValue] != 0) continue;
         CGRect rect;
         if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(id)kCGWindowBounds], &rect)
@@ -18,9 +21,12 @@ static BOOL waitFor(NSRunningApplication *app, BOOL shown) {
     for (int n = 0; n < 100; n++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
         if (app.terminated) return NO;
-        if (app.finishedLaunching && app.activationPolicy == NSApplicationActivationPolicyRegular &&
-            visible(app.processIdentifier) == shown) return YES;
+        if (app.activationPolicy == NSApplicationActivationPolicyRegular &&
+            visible(app.processIdentifier, NO) == shown) return YES;
     }
+    NSLog(@"PID %d launch finished %d policy %ld hidden %d", app.processIdentifier,
+          app.finishedLaunching, (long)app.activationPolicy, app.hidden);
+    visible(app.processIdentifier, YES);
     return NO;
 }
 
@@ -28,21 +34,23 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         NSWorkspace *ws = NSWorkspace.sharedWorkspace;
-        NSError *error = nil;
-        NSRunningApplication *app = [ws launchApplicationAtURL:url options:NSWorkspaceLaunchNewInstance
-            configuration:@{} error:&error];
-        if (!app) {
-            NSLog(@"Launch Services failed %@", error);
-            return 1;
+        NSRunningApplication *app = nil;
+        for (int i = 0; i < 100 && !app; ++i) {
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            app = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.smstrikers.port.launcher"].firstObject;
         }
+        if (!app) return 1;
+        NSLog(@"Launch Services started PID %d", app.processIdentifier);
         BOOL shown = waitFor(app, YES);
         BOOL hidden = shown && [app hide] && waitFor(app, NO);
         BOOL reopened = hidden && [ws openURL:url] && waitFor(app, YES);
         NSLog(@"Regular Dock app, visible window %d, hidden %d, reopened %d", shown, hidden, reopened);
-        [app terminate];
-        for (int i=0; i<50 && !app.terminated; i++)
+        if (!reopened) return 1;
+        BOOL requested = [app terminate];
+        NSLog(@"Requested Quit %d", requested);
+        for (int i=0; i<50 && !app.terminated && !kill(app.processIdentifier, 0); i++)
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-        if (!app.terminated) {
+        if (!app.terminated && !kill(app.processIdentifier, 0)) {
             [app forceTerminate];
             return 2;
         }

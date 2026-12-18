@@ -28,9 +28,10 @@ static NSString *const discKey = @"GameDataPath";
 @implementation Launcher
 
 - (void)show {
-    [NSApp activateIgnoringOtherApps:YES];
-    [self.window deminiaturize:nil];
+    if (self.window.miniaturized) [self.window deminiaturize:nil];
     [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    NSLog(@"Strikers launcher window %ld visible %d", (long)self.window.windowNumber, self.window.visible);
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
@@ -39,6 +40,7 @@ static NSString *const discKey = @"GameDataPath";
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
+    NSLog(@"Preparing the Strikers launcher");
     NSMenu *menu = [NSMenu new];
     NSMenuItem *item = [menu addItemWithTitle:@"Strikers Launcher" action:nil keyEquivalent:@""];
     item.submenu = [NSMenu new];
@@ -178,6 +180,7 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         umask(0077);
         if (argc == 2 && !strcmp(argv[1], "--self-test")) return runLab(YES);
+        NSLog(@"Starting the Strikers launcher");
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) Launcher *launcher = [Launcher new];

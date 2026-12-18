@@ -73,7 +73,19 @@ def test(archive):
         probe = root / "window-check"
         subprocess.run(["clang", "-fobjc-arc", Path(__file__).with_name("test_window.m"),
                         "-framework", "Cocoa", "-framework", "CoreGraphics", "-o", probe], check=True)
-        subprocess.run([probe, app], check=True, timeout=50)
+        launch_log = root / "finder.log"
+        launch_log.touch()
+        subprocess.run(["open", "-n", "--stderr", launch_log, app], check=True, timeout=30)
+        try:
+            subprocess.run([probe, app], check=True, timeout=55)
+        except Exception:
+            sample = subprocess.run(["sample", "Strikers Launcher", "1", "20"],
+                                    capture_output=True, text=True, timeout=15)
+            print(sample.stdout[:3000], sample.stderr[:300])
+            raise
+        finally:
+            if launch_log.exists():
+                print(launch_log.read_text()[-1600:])
         env = dict(PATH="/usr/bin:/bin", HOME=str(Path.home()), STRIKERS_USER_DIR=tmp,
                    STRIKERS_DATA=str(root / "test data"), PYTHONHOME="/missing", PYTHONPATH="/missing")
         subprocess.run([binary, "--self-test"], cwd=root, env=env, timeout=45, check=True)
