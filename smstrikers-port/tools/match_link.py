@@ -2,7 +2,6 @@
 import argparse
 from contextlib import closing, contextmanager
 import ctypes
-from ctypes import wintypes
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -72,8 +71,12 @@ def call(action, **fields):
         raise
 
 
-class Blob(ctypes.Structure):
-    _fields_ = [("size", wintypes.DWORD), ("ptr", ctypes.c_void_p)]
+if sys.platform == "win32":
+    # Importing wintypes itself raises ValueError on older Mac Pythons.
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("ptr", ctypes.c_void_p)]
 
 
 @lru_cache(maxsize=1)
