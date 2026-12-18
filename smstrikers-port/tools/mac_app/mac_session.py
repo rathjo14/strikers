@@ -2,6 +2,7 @@
 import ctypes
 import fcntl
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -40,9 +41,12 @@ def start(test):
                 raise
             if not (ipc / "state.txt").is_file():
                 raise RuntimeError("Match Lab did not start")
-            ready = ctypes.CDLL(None).StrikersLabReady
+            ready = ctypes.CDLL(None).StrikersGameStarted
+            ready.argtypes = [ctypes.c_int]
             ready.restype = None
-            ready()
-            # Companion.run supplies STRIKERS_LAB_DIR, suppressing the game's
-            # legacy helper launch. Keep the lock until final uploads finish.
-            return 4 if client.run(contents / "Helpers/strikers") else 0
+            game = contents / "Helpers/strikers"
+            with subprocess.Popen([game], cwd=game.parent,
+                                  env=dict(os.environ, STRIKERS_LAB_DIR=session)) as child:
+                ready(child.pid)
+                client.monitor(lambda: child.poll() is None)
+                return 4 if child.returncode else 0

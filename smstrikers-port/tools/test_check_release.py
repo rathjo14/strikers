@@ -16,7 +16,7 @@ class ReleaseTests(unittest.TestCase):
     def test_app_has_no_loose_helper(self):
         files = [(name, 1) for name in required("macos-intel-app")]
         with self.assertRaises(ValueError):
-            inspect("macos-intel-app", files + [("Strikers.app/Contents/Helpers/MatchLab", 1)])
+            inspect("macos-intel-app", files + [("Strikers Launcher.app/Contents/Helpers/MatchLab", 1)])
 
     def test_private_or_unsafe_entries(self):
         files = [(name, 1) for name in required("windows-x86_64")]

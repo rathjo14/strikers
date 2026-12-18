@@ -58,14 +58,22 @@ def test(archive):
     with tempfile.TemporaryDirectory(prefix="Strikers (3) ") as tmp:
         root = Path(tmp)
         subprocess.run(["ditto", "-x", "-k", archive, root], check=True)
-        app = root / "Strikers.app"
-        binary = app / "Contents/MacOS/Strikers"
+        app = root / "Strikers Launcher.app"
+        binary = app / "Contents/MacOS/Strikers Launcher"
         game = app / "Contents/Helpers/strikers"
         for exe in (binary, game):
             subprocess.run(["lipo", exe, "-verify_arch", "x86_64"], check=True)
             subprocess.run(["xcrun", "vtool", "-show-build", exe], check=True)
         assert (game.parent / "input-prompts/LICENSE-Kenney.txt").is_file()
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        deps = subprocess.check_output(["otool", "-L", binary], text=True)
+        assert "libpython" not in deps and "MatchRuntime" not in deps
+        # Launch the bundle through Launch Services just as Finder does.
+        # No game data, command-line arguments, or saved defaults.
+        probe = root / "window-check"
+        subprocess.run(["clang", "-fobjc-arc", Path(__file__).with_name("test_window.m"),
+                        "-framework", "Cocoa", "-framework", "CoreGraphics", "-o", probe], check=True)
+        subprocess.run([probe, app], check=True, timeout=50)
         env = dict(PATH="/usr/bin:/bin", HOME=str(Path.home()), STRIKERS_USER_DIR=tmp,
                    STRIKERS_DATA=str(root / "test data"), PYTHONHOME="/missing", PYTHONPATH="/missing")
         subprocess.run([binary, "--self-test"], cwd=root, env=env, timeout=45, check=True)

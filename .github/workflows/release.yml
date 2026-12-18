@@ -56,13 +56,13 @@ jobs:
             .path == ".github/workflows/release.yml" and .conclusion == "success" and
             .event == "workflow_dispatch"'
           info=$(gh api "$api/artifacts" --jq '[.artifacts[] | select(.expired==false and
-            (.name=="strikers-macos-x86_64.tar.gz" or .name=="Strikers-Intel-Mac.zip"))] | sort_by(.name) | last')
+            (.name=="strikers-macos-x86_64.tar.gz" or .name=="Strikers-Launcher-Intel.zip"))] | sort_by(.name) | last')
           id=$(jq -er '.id' <<< "$info")
           hash=$(jq -er '.digest | ltrimstr("sha256:")' <<< "$info")
-          if [[ $(jq -r '.name' <<< "$info") == Strikers-Intel-Mac.zip ]]; then
+          if [[ $(jq -r '.name' <<< "$info") == Strikers-Launcher-Intel.zip ]]; then
             mkdir -p dist
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > dist/Strikers-Intel-Mac.zip
-            printf '%s  dist/Strikers-Intel-Mac.zip\n' "$hash" | shasum -a 256 -c -
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > dist/Strikers-Launcher-Intel.zip
+            printf '%s  dist/Strikers-Launcher-Intel.zip\n' "$hash" | shasum -a 256 -c -
             echo "retest=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -74,21 +74,21 @@ jobs:
           shasum -a 256 intel/strikers
       - name: Build Finder app with in-process Match Lab
         if: steps.source.outputs.retest != 'true'
-        run: python3 -B tools/mac_app/package.py intel dist/Strikers-Intel-Mac.zip
+        run: python3 -B tools/mac_app/package.py intel dist/Strikers-Launcher-Intel.zip
       - name: Verify installed app, private controller storage, edited replay and sign-in
         run: |
-          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Intel-Mac.zip
+          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Launcher-Intel.zip
           chain="$RUNNER_TEMP/lab-test.keychain-db"
           password=$(openssl rand -hex 32)
           security create-keychain -p "$password" "$chain"
           security unlock-keychain -p "$password" "$chain"
           security default-keychain -s "$chain"
           security list-keychains -d user -s "$chain"
-          python3 -B tools/mac_app/test_package.py dist/Strikers-Intel-Mac.zip
+          python3 -B tools/mac_app/test_package.py dist/Strikers-Launcher-Intel.zip
       - uses: actions/upload-artifact@v7
         if: steps.source.outputs.retest != 'true'
         with:
-          path: smstrikers-port/dist/Strikers-Intel-Mac.zip
+          path: smstrikers-port/dist/Strikers-Launcher-Intel.zip
           archive: false
           if-no-files-found: error
 
@@ -313,14 +313,14 @@ jobs:
         run: |
           # The legacy helper was tested under a different code signature.
           security delete-generic-password -s "Strikers Match Lab" -a controllers-v1 "$RUNNER_TEMP/lab-test.keychain-db"
-          python3 -B tools/mac_app/package.py dist/strikers-macos-x86_64 dist/Strikers-Intel-Mac.zip
-          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Intel-Mac.zip
-          python3 -B tools/mac_app/test_package.py dist/Strikers-Intel-Mac.zip
+          python3 -B tools/mac_app/package.py dist/strikers-macos-x86_64 dist/Strikers-Launcher-Intel.zip
+          python3 -B tools/check_release.py macos-intel-app dist/Strikers-Launcher-Intel.zip
+          python3 -B tools/mac_app/test_package.py dist/Strikers-Launcher-Intel.zip
 
       - uses: actions/upload-artifact@v7
         if: matrix.name == 'macos-x86_64'
         with:
-          path: smstrikers-port/dist/Strikers-Intel-Mac.zip
+          path: smstrikers-port/dist/Strikers-Launcher-Intel.zip
           archive: false
           if-no-files-found: error
 

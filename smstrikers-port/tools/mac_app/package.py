@@ -42,7 +42,7 @@ def sign(binary):
 
 def package(game, work, destination):
     python = runtime(work)
-    app = work / "Strikers.app"
+    app = work / "Strikers Launcher.app"
     contents = app / "Contents"
     resources = contents / "Resources"
     frameworks = contents / "Frameworks"
@@ -52,10 +52,10 @@ def package(game, work, destination):
     lab = resources / "lab"
     for directory in (frameworks, mac, lab, helpers):
         directory.mkdir(parents=True)
-    info = dict(CFBundleIdentifier="org.smstrikers.port.matchlab", CFBundleName="Strikers",
-                CFBundleExecutable="Strikers", CFBundlePackageType="APPL", CFBundleVersion="1",
-                CFBundleShortVersionString="1.0", CFBundleIconFile="strikers.icns",
-                LSMinimumSystemVersion="11.0", LSUIElement=True, NSHighResolutionCapable=True,
+    info = dict(CFBundleIdentifier="org.smstrikers.port.launcher", CFBundleName="Strikers Launcher",
+                CFBundleExecutable="Strikers Launcher", CFBundlePackageType="APPL", CFBundleVersion="2",
+                CFBundleShortVersionString="1.1", CFBundleIconFile="strikers.icns",
+                LSMinimumSystemVersion="11.0", NSHighResolutionCapable=True,
                 NSDesktopFolderUsageDescription="Strikers reads the game disc you select.",
                 NSDownloadsFolderUsageDescription="Strikers reads the game disc you select.",
                 NSDocumentsFolderUsageDescription="Strikers reads the game disc you select.")
@@ -81,10 +81,13 @@ def package(game, work, destination):
         shutil.copy2(HERE.parent / (name + ".py"), lab)
     shutil.copy2(HERE / "mac_session.py", lab)
     run("clang", "-arch", "x86_64", "-mmacosx-version-min=11.0", "-fobjc-arc",
-        "-I", python / "include/python3.11", HERE / "launcher.m",
-        "-framework", "Cocoa", "-L", frameworks, "-lpython3.11",
-        "-Wl,-rpath,@executable_path/../Frameworks", "-Wl,-export_dynamic", "-o", mac / "Strikers")
-    for code in [*resources.rglob("*.so"), frameworks / LIB, helpers / "strikers", helpers / "ffmpeg"]:
+        "-I", python / "include/python3.11", HERE / "runtime.m", "-dynamiclib",
+        "-framework", "Foundation", "-L", frameworks, "-lpython3.11",
+        "-Wl,-rpath,@loader_path", "-Wl,-install_name,@rpath/MatchRuntime.dylib",
+        "-o", frameworks / "MatchRuntime.dylib")
+    run("clang", "-arch", "x86_64", "-mmacosx-version-min=11.0", "-fobjc-arc",
+        HERE / "launcher.m", "-framework", "Cocoa", "-Wl,-export_dynamic", "-o", mac / "Strikers Launcher")
+    for code in [*resources.rglob("*.so"), *frameworks.glob("*.dylib"), helpers / "strikers", helpers / "ffmpeg"]:
         sign(code)
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)

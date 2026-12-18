@@ -8,9 +8,10 @@ import zipfile
 
 def required(platform):
     if platform == "macos-intel-app":
-        base = "Strikers.app/Contents/"
+        base = "Strikers Launcher.app/Contents/"
         return {base + name for name in (
-            "MacOS/Strikers", "Info.plist", "Helpers/strikers", "Helpers/ffmpeg",
+            "MacOS/Strikers Launcher", "Info.plist", "Helpers/strikers", "Helpers/ffmpeg",
+            "Frameworks/MatchRuntime.dylib",
             "Frameworks/libpython3.11.dylib", "Resources/lab/roots.crt",
             "Resources/lab/mac_session.py", "Resources/lab/match_link.py",
             "Resources/input-prompts/LICENSE-Kenney.txt", "Resources/licenses/LICENSE-BSD.TXT")}

@@ -1,131 +1,146 @@
 #import <Cocoa/Cocoa.h>
-#include <Python.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 
-// Finder launches this app once. Match Lab is a library in this process and
-// prepares the session before the game is allowed to read it.
-static NSPanel *progress;
-static BOOL ready;
-static NSString *const discKey = @"GameDataPath";
-
-static void alert(NSString *title, NSString *message) {
-    [NSApp activateIgnoringOtherApps:YES];
-    NSAlert *box = [NSAlert new];
-    box.messageText = title;
-    box.informativeText = message;
-    [box runModal];
-}
-
-static NSString *gameData(void) {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *path = [defaults stringForKey:discKey];
-    if (path.length && [NSFileManager.defaultManager isReadableFileAtPath:path] &&
-        !(NSEvent.modifierFlags & NSEventModifierFlagOption))
-        return path;
-
-    NSOpenPanel *dialog = [NSOpenPanel openPanel];
-    dialog.title = @"Set up Strikers";
-    dialog.message = @"Choose your existing Strikers disc image (.iso, .gcm, .ciso or .gcz) or the extracted files folder. It will stay where it is.";
-    dialog.prompt = @"Use for Strikers";
-    dialog.canChooseDirectories = YES;
-    dialog.canChooseFiles = YES;
-    dialog.allowsMultipleSelection = NO;
-    while ([dialog runModal] == NSModalResponseOK) {
-        path = dialog.URL.path;
-        BOOL directory = NO;
-        if ([NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&directory] &&
-            (directory ? [path.lastPathComponent.lowercaseString isEqual:@"files"] :
-                [@[@"iso", @"gcm", @"ciso", @"gcz"] containsObject:path.pathExtension.lowercaseString])) {
-            [defaults setObject:path forKey:discKey];
-            return path;
-        }
-        alert(@"Select the game disc or the files folder", @"If you opened your old Strikers folder, select the disc image inside it.");
-    }
-    return nil;
-}
-
-// Called by the embedded interpreter after the session file is written.
-__attribute__((visibility("default"))) void StrikersLabReady(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        ready = YES;
-        [progress orderOut:nil];
-    });
-}
-
+// Show the launcher before touching any external data or loading Match Lab.
 static int runLab(BOOL test) {
-    PyConfig config;
-    PyConfig_InitIsolatedConfig(&config);
-    config.site_import = 0;
-    config.write_bytecode = 0;
-    config.install_signal_handlers = 0;
-    config.module_search_paths_set = 1;
-    NSString *root = NSBundle.mainBundle.resourcePath;
-    PyStatus status = PyConfig_SetBytesString(&config, &config.home, root.fileSystemRepresentation);
-    for (NSString *sub in @[@"lib/python3.11", @"lib/python3.11/lib-dynload", @"packages", @"lab"]) {
-        if (PyStatus_Exception(status)) break;
-        NSString *path = [root stringByAppendingPathComponent:sub];
-        wchar_t *name = Py_DecodeLocale(path.fileSystemRepresentation, NULL);
-        if (!name) {
-            PyConfig_Clear(&config);
-            return 1;
-        }
-        status = PyWideStringList_Append(&config.module_search_paths, name);
-        PyMem_RawFree(name);
-    }
-    if (!PyStatus_Exception(status))
-        status = Py_InitializeFromConfig(&config);
-    PyConfig_Clear(&config);
-    if (PyStatus_Exception(status)) {
-        if (status.err_msg) fprintf(stderr, "%s\n", status.err_msg);
+    NSString *library = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"MatchRuntime.dylib"];
+    void *handle = dlopen(library.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+    int (*start)(BOOL) = handle ? dlsym(handle, "runLab") : NULL;
+    if (!start) {
+        fprintf(stderr, "Unable to load Match Lab: %s\n", dlerror());
         return 1;
     }
-    PyObject *lab = PyImport_ImportModule("mac_session");
-    PyObject *result = lab ? PyObject_CallMethod(lab, "start", "i", test) : NULL;
-    int code = result ? (int)PyLong_AsLong(result) : 1;
-    if (PyErr_Occurred()) PyErr_Print();
-    Py_XDECREF(result);
-    Py_XDECREF(lab);
-    Py_FinalizeEx();
-    return code;
+    return start(test);
 }
 
-static void launch(void) {
+static NSString *const discKey = @"GameDataPath";
+
+@interface Launcher : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@property(strong) NSWindow *window;
+@property(strong) NSTextField *status;
+@property(strong) NSButton *choose, *play;
+@property(copy) NSString *disc;
+@property BOOL busy;
+@property pid_t game;
+@end
+
+@implementation Launcher
+
+- (void)show {
     [NSApp activateIgnoringOtherApps:YES];
-    if (!getenv("STRIKERS_DATA")) {
-        NSString *path = gameData();
-        if (!path) exit(0);
-        setenv("STRIKERS_DATA", path.fileSystemRepresentation, 1);
+    [self.window deminiaturize:nil];
+    [self.window makeKeyAndOrderFront:nil];
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    [self show];
+    return NO;
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    NSMenu *menu = [NSMenu new];
+    NSMenuItem *item = [menu addItemWithTitle:@"Strikers Launcher" action:nil keyEquivalent:@""];
+    item.submenu = [NSMenu new];
+    [item.submenu addItemWithTitle:@"Quit Strikers Launcher" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSApp.mainMenu = menu;
+
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 200)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
+        backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = @"Strikers Launcher";
+    self.window.delegate = self;
+    self.window.releasedWhenClosed = NO;
+    self.window.restorable = NO;
+    NSView *view = self.window.contentView;
+    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    icon.frame = NSMakeRect(22, 85, 84, 84);
+    [view addSubview:icon];
+    NSTextField *title = [NSTextField labelWithString:@"Strikers"];
+    title.font = [NSFont boldSystemFontOfSize:23];
+    title.frame = NSMakeRect(122, 142, 340, 32);
+    [view addSubview:title];
+    self.status = [NSTextField wrappingLabelWithString:@""];
+    self.status.frame = NSMakeRect(122, 70, 350, 64);
+    self.status.textColor = NSColor.secondaryLabelColor;
+    [view addSubview:self.status];
+
+    NSButton *quit = [NSButton buttonWithTitle:@"Quit" target:NSApp action:@selector(terminate:)];
+    quit.frame = NSMakeRect(16, 18, 82, 36);
+    [view addSubview:quit];
+    self.choose = [NSButton buttonWithTitle:@"Choose Disc…" target:self action:@selector(pick:)];
+    self.choose.frame = NSMakeRect(218, 18, 146, 36);
+    [view addSubview:self.choose];
+    self.play = [NSButton buttonWithTitle:@"Play" target:self action:@selector(playGame:)];
+    self.play.frame = NSMakeRect(364, 18, 118, 36);
+    [view addSubview:self.play];
+    NSString *provided = NSProcessInfo.processInfo.environment[@"STRIKERS_DATA"];
+    self.disc = provided ?: [NSUserDefaults.standardUserDefaults stringForKey:discKey];
+    [self updateDisc];
+    [self.window center];
+    [self show];
+    if (provided.length) [self playGame:nil];
+}
+
+- (void)updateDisc {
+    self.status.stringValue = self.disc.length
+        ? [NSString stringWithFormat:@"Ready to play\n%@", self.disc.lastPathComponent]
+        : @"Choose your existing game disc image or extracted files folder. Strikers will remember it for next time.";
+    self.play.enabled = self.disc.length > 0;
+    self.choose.keyEquivalent = self.play.enabled ? @"" : @"\r";
+    self.play.keyEquivalent = self.play.enabled ? @"\r" : @"";
+}
+
+- (void)pick:(id)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = @"Choose your .iso, .gcm, .ciso or .gcz disc image or the extracted files folder.";
+    panel.prompt = @"Select";
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = YES;
+    panel.allowsMultipleSelection = NO;
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSModalResponseOK) return;
+        NSString *path = panel.URL.path;
+        BOOL folder = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&folder] ||
+            !(folder ? [path.lastPathComponent.lowercaseString isEqual:@"files"] :
+                [@[@"iso", @"gcm", @"ciso", @"gcz"] containsObject:path.pathExtension.lowercaseString])) {
+            self.status.stringValue = @"Select the disc image inside your old folder, or the folder named files.";
+            return;
+        }
+        self.disc = path;
+        [NSUserDefaults.standardUserDefaults setObject:path forKey:discKey];
+        [self updateDisc];
+    }];
+}
+
+- (void)playGame:(id)sender {
+    if (self.game) {
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:self.game];
+        if (![app activateWithOptions:NSApplicationActivateIgnoringOtherApps])
+            self.status.stringValue = @"Waiting for the game window. Check for a macOS prompt.";
+        return;
     }
-    progress = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 100)
-        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    progress.title = @"Strikers";
-    NSTextField *label = [NSTextField wrappingLabelWithString:@"Starting Match Lab…\nIf your Mac asks, review the Keychain prompt."];
-    label.frame = NSMakeRect(64, 16, 320, 62);
-    [progress.contentView addSubview:label];
-    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(19, 34, 32, 32)];
-    spinner.style = NSProgressIndicatorStyleSpinning;
-    [spinner startAnimation:nil];
-    [progress.contentView addSubview:spinner];
-    [progress center];
-    [progress makeKeyAndOrderFront:nil];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!ready) label.stringValue = @"Still starting. Check for a Keychain prompt. If none appears, quit Strikers from Activity Monitor and reopen the app.";
-    });
+    if (self.busy || !self.disc.length) return;
+    self.busy = YES;
+    self.choose.enabled = self.play.enabled = NO;
+    self.status.stringValue = @"Opening Match Lab…\nCheck for a Keychain prompt if asked.";
+    setenv("STRIKERS_DATA", self.disc.fileSystemRepresentation, 1);
     NSThread *worker = [[NSThread alloc] initWithBlock:^{
         @autoreleasepool {
             int code = runLab(NO);
             dispatch_async(dispatch_get_main_queue(), ^{
-                [progress orderOut:nil];
-                if (code == 2)
-                    alert(@"Match Lab is already open", @"Quit the other copy of Strikers before opening this one.");
-                else if (code == 3)
-                    alert(@"Match Lab couldn’t open your saved sign-in", @"Your saved account was left in place. Unlock your login Keychain and reopen Strikers.");
-                else if (code == 4) {
-                    [NSUserDefaults.standardUserDefaults removeObjectForKey:discKey];
-                    alert(@"The game closed unexpectedly", @"Open Strikers again to choose your game disc or extracted files folder.");
-                } else if (code)
-                    alert(@"Match Lab couldn’t start", @"Reopen the complete Strikers app from Applications. Your game data stays where it is.");
-                exit(code);
+                self.busy = NO;
+                self.game = 0;
+                if (!code) [NSApp terminate:nil];
+                else {
+                    self.status.stringValue = code == 2 ? @"Match Lab is already open. Quit the other game, then reopen this launcher."
+                        : code == 3 ? @"Couldn’t read your saved sign-in. Unlock your login Keychain and reopen the launcher."
+                        : code == 4 ? @"The game closed unexpectedly. Reopen the launcher and check the selected disc."
+                        : @"Couldn’t load Match Lab. Quit and reopen the complete launcher from Applications.";
+                    self.play.enabled = NO;
+                    [self show];
+                }
             });
         }
     }];
@@ -133,12 +148,40 @@ static void launch(void) {
     [worker start];
 }
 
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    [NSApp terminate:nil];
+    return NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (self.game) {
+        self.status.stringValue = @"Quit the game first. Match Lab will finish saving and close the launcher.";
+        [self show];
+        return NSTerminateCancel;
+    }
+    return NSTerminateNow;
+}
+@end
+
+// Called from the worker only after the game process has actually started.
+__attribute__((visibility("default"))) void StrikersGameStarted(int pid) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Launcher *launcher = (Launcher *)NSApp.delegate;
+        launcher.game = pid;
+        launcher.status.stringValue = @"Match Lab is ready. The game opens in a separate window.";
+        launcher.play.title = @"Show Game";
+        launcher.play.enabled = YES;
+    });
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         umask(0077);
         if (argc == 2 && !strcmp(argv[1], "--self-test")) return runLab(YES);
         [NSApplication sharedApplication];
-        dispatch_async(dispatch_get_main_queue(), ^{ launch(); });
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        __attribute__((objc_precise_lifetime)) Launcher *launcher = [Launcher new];
+        NSApp.delegate = launcher;
         [NSApp run];
     }
     return 0;
